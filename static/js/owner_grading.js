@@ -1,3 +1,5 @@
+import {appendRichText, stripRichText} from "./rich-text.js?v=1";
+
 function el(tag, props = {}, children = []) {
   const node = document.createElement(tag);
   for (const [k, v] of Object.entries(props)) {
@@ -21,11 +23,13 @@ function renderChoiceAnswers(response) {
     const picked = selected.has(String(option.id));
     const wrong = correct.size > 0 && picked && !correct.has(String(option.id));
     const right = picked && correct.has(String(option.id));
-    list.append(el("li", {
+    const li = el("li", {
       className: `grading-choice-option${wrong ? " is-wrong" : right ? " is-correct" : ""}`,
-      text: `${option.key}. ${option.content}`,
-      ...(wrong || right ? {"aria-label": `${option.key}. ${option.content} — ${wrong ? "đáp án sai" : "đáp án đúng"}`} : {}),
-    }));
+      ...(wrong || right ? {"aria-label": `${option.key}. ${stripRichText(option.content)} — ${wrong ? "đáp án sai" : "đáp án đúng"}`} : {}),
+    });
+    li.append(document.createTextNode(`${option.key}. `));
+    appendRichText(li, option.content);
+    list.append(li);
   }
   container.append(list);
   return container;
@@ -67,7 +71,9 @@ function initGradingDetail() {
       if (r.passage_text) {
         leftCol.append(el("div", { style: "padding:10px;background:#f8fafc;border-radius:8px;font-size:14px", text: r.passage_text }));
       }
-      leftCol.append(el("p", { text: r.prompt }));
+      const promptP = el("p");
+      appendRichText(promptP, r.prompt);
+      leftCol.append(promptP);
 
       if (r.type === "SINGLE_CHOICE" || r.type === "MULTIPLE_CHOICE" || r.type === "STRESS_CHOICE") {
         leftCol.append(renderChoiceAnswers(r));

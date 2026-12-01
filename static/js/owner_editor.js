@@ -1,3 +1,5 @@
+import {appendRichText} from "./rich-text.js?v=1";
+
 const TYPE_LABELS = {
   SINGLE_CHOICE: "Trắc nghiệm (1 đáp án)",
   MULTIPLE_CHOICE: "Trắc nghiệm (Nhiều đáp án)",
@@ -670,16 +672,20 @@ function initVersionEditor() {
         card.append(el("div", { className: "q-card-passage", text: pObj.text_body.slice(0, 240) + (pObj.text_body.length > 240 ? "…" : "") }));
       }
 
-      card.append(el("div", { className: "q-card-prompt", text: q.prompt }));
+      const promptDiv = el("div", { className: "q-card-prompt" });
+      appendRichText(promptDiv, q.prompt);
+      card.append(promptDiv);
 
       // Body preview per question type
       if (q.type === "SINGLE_CHOICE" || q.type === "MULTIPLE_CHOICE") {
         const optsGrid = el("div", { className: "q-card-options" });
         for (const o of q.options || []) {
-          optsGrid.append(el("div", {
+          const pill = el("div", {
             className: `q-opt-pill${o.is_correct ? " q-opt-correct" : ""}`,
-            text: `${o.is_correct ? "✓ " : ""}${o.key}. ${o.content}`,
-          }));
+          });
+          pill.append(document.createTextNode(`${o.is_correct ? "✓ " : ""}${o.key}. `));
+          appendRichText(pill, o.content);
+          optsGrid.append(pill);
         }
         card.append(optsGrid);
       } else if (q.type === "SENTENCE_TRANSFORM" || q.type === "WORD_FORM") {

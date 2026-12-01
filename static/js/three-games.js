@@ -1,4 +1,5 @@
 /* Three.js 3D mini-games for SINGLE_CHOICE questions: hurdle, archery, rocket. */
+import {appendRichText} from './rich-text.js?v=1';
 let threePromise = null;
 function loadThree() {
   if (!threePromise) {
@@ -440,7 +441,8 @@ export async function createThreeGame({
     make('span', 'three-game-badge', `${meta.badge} · Câu ${question.position}`),
     make('span', 'three-game-sub', meta.subtitle),
   );
-  const promptEl = make('h3', 'three-game-prompt', question.prompt);
+  const promptEl = make('h3', 'three-game-prompt');
+  appendRichText(promptEl, question.prompt);
 
   const canvasWrap = make('div', 'three-game-canvas-wrap');
   const stageStatus = make('div', 'three-game-stage-status', '');
@@ -469,7 +471,9 @@ export async function createThreeGame({
     const btn = make('button', 'three-game-opt');
     btn.type = 'button';
     btn.disabled = !editable || checked;
-    btn.append(make('span', 'three-game-opt-key', letter), make('span', 'three-game-opt-text', opt.content));
+    const optText = make('span', 'three-game-opt-text');
+    appendRichText(optText, opt.content);
+    btn.append(make('span', 'three-game-opt-key', letter), optText);
     btn.addEventListener('click', () => {
       if (!editable || checked || busy) return;
       selectedId = opt.id;

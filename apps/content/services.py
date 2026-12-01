@@ -73,18 +73,41 @@ def parse_questions(data, filename):
             raise ValidationError("CSV phải dùng UTF-8.") from e
     elif filename.lower().endswith('.xlsx'):
         from openpyxl import load_workbook
+        from openpyxl.cell.rich_text import CellRichText, TextBlock
+
+        def _cell_to_text(cell):
+            if cell is None or cell.value is None:
+                return ''
+            val = cell.value
+            if isinstance(val, CellRichText):
+                parts = []
+                for part in val:
+                    if isinstance(part, TextBlock):
+                        text = part.text or ''
+                        if part.font and part.font.u and part.font.u != 'none':
+                            parts.append(f'<u>{text}</u>')
+                        else:
+                            parts.append(text)
+                    else:
+                        parts.append(str(part))
+                return ''.join(parts)
+            text = str(val)
+            if cell.font and cell.font.u and cell.font.u != 'none' and text.strip():
+                return f'<u>{text}</u>'
+            return text
+
         try:
             with zipfile.ZipFile(io.BytesIO(data)) as z:
                 members = z.infolist()
                 if len(members) > 100 or sum(m.file_size for m in members) > 10 * 1024 * 1024 or any('vbaProject' in m.filename or 'externalLinks/' in m.filename for m in members):
                     raise ValidationError("XLSX không an toàn hoặc quá lớn.")
-            workbook = load_workbook(io.BytesIO(data), read_only=True, data_only=False, keep_links=False)
+            workbook = load_workbook(io.BytesIO(data), read_only=False, data_only=False, keep_links=False, rich_text=True)
             if workbook.sheetnames != ['questions']:
                 raise ValidationError("XLSX phải có một sheet questions.")
             sheet = workbook['questions']
             values = sheet.iter_rows()
             first = next(values, None)
-            first_vals = [c.value for c in first] if first else []
+            first_vals = [str(c.value) if c.value is not None else None for c in first] if first else []
             if first_vals[:len(FIELDS)] == list(FIELDS):
                 active_fields = list(FIELDS)
             elif first_vals[:len(FIELDS)-1] == list(FIELDS[:-1]):
@@ -99,7 +122,7 @@ def parse_questions(data, filename):
                 core_cells = (cell_list + [None] * max(0, len(active_fields) - len(cell_list)))[:len(active_fields)]
                 if all(c is None or c.value is None or str(c.value).strip() == '' for c in core_cells):
                     continue
-                row_dict = {key: '' if (c is None or c.value is None) else str(c.value) for key, c in zip(active_fields, core_cells)}
+                row_dict = {key: _cell_to_text(c) for key, c in zip(active_fields, core_cells)}
                 if 'image_url' not in row_dict:
                     row_dict['image_url'] = ''
                 rows.append(row_dict)

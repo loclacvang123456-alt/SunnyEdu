@@ -1,5 +1,6 @@
-import {createPirateGame} from './pirate-game.js?v=11';
-import {createThreeGame} from './three-games.js?v=1';
+import {createPirateGame} from './pirate-game.js?v=12';
+import {createThreeGame} from './three-games.js?v=2';
+import {appendRichText} from './rich-text.js?v=1';
 
 const root = document.querySelector('#exercise');
 const form = document.querySelector('#exercise-form');
@@ -591,7 +592,8 @@ function renderQuestion(question, editable, gameEnabled, questionIndex = 0, tota
   if (!gameQuestion && !threeQuestion) {
     const legend = make('legend');
     const promptText = question.type === 'STRESS_CHOICE' ? 'Chọn trọng âm chính của từ:' : question.prompt;
-    legend.append(make('span', `Câu ${question.position}`, 'question-number'), document.createTextNode(` ${promptText}`));
+    legend.append(make('span', `Câu ${question.position}`, 'question-number'), document.createTextNode(' '));
+    appendRichText(legend, promptText);
     field.append(legend);
     if (question.passage_text) {
       const passage = make('div');
@@ -714,7 +716,9 @@ function renderQuestion(question, editable, gameEnabled, questionIndex = 0, tota
       input.type = question.type === 'SINGLE_CHOICE' ? 'radio' : 'checkbox';
       input.name = `question_${question.question_id}`;
       input.value = option.id;
-      label.append(input, make('span', option.content));
+      const optionSpan = make('span');
+      appendRichText(optionSpan, option.content);
+      label.append(input, optionSpan);
       field.append(label);
       optionLabels.set(option.id, label);
     }
@@ -1010,7 +1014,9 @@ function renderQuestion(question, editable, gameEnabled, questionIndex = 0, tota
       input.type = 'radio';
       input.name = `question_${question.question_id}`;
       input.value = option.id;
-      label.append(input, make('span', option.content));
+      const optionSpan = make('span');
+      appendRichText(optionSpan, option.content);
+      label.append(input, optionSpan);
       syllables.append(label);
       syllableLabels.set(option.id, label);
     }

@@ -1,4 +1,5 @@
 /* Practice-only scene. The caller enables this only for an authorized exercise. */
+import {appendRichText, stripRichText} from './rich-text.js?v=1';
 const ROOT = '/static/img/game-tau-bien/';
 const required = [
   'sea-sky.png', 'sea-water-back.png', 'sea-water-front.png', 'player-deck.png',
@@ -120,7 +121,7 @@ export async function createPirateGame({
     const wrap = create('div', 'pirate-choice');
     wrap.setAttribute('role', 'button');
     wrap.setAttribute('tabindex', editable ? '0' : '-1');
-    wrap.setAttribute('aria-label', `Chọn đáp án ${String.fromCharCode(65 + index)}: ${option.content}`);
+    wrap.setAttribute('aria-label', `Chọn đáp án ${String.fromCharCode(65 + index)}: ${stripRichText(option.content)}`);
 
     const vessel = create('div', 'pirate-vessel');
     const body = create('div', 'pirate-vessel-body');
@@ -132,7 +133,8 @@ export async function createPirateGame({
     const cloudImg = image(`cloud-big-${(index % 4) + 1}.png`, 'pirate-cloud-img');
     const cloudContent = create('div', 'pirate-cloud-content');
     const marker = create('span', 'pirate-marker', String.fromCharCode(65 + index));
-    const optionText = create('span', 'pirate-option-text', option.content);
+    const optionText = create('span', 'pirate-option-text');
+    appendRichText(optionText, option.content);
     optionTexts.push(optionText);
     cloudContent.append(optionText);
     cloudWrap.append(cloudImg, marker, cloudContent);
@@ -177,7 +179,8 @@ export async function createPirateGame({
   // Speech bubble on commander
   const speechBubble = create('div', 'pirate-speech-bubble');
   const bubbleQNum = create('div', 'pirate-bubble-qnum', `CÂU ${question.position || (questionIndex + 1)}`);
-  const bubblePrompt = create('div', 'pirate-bubble-prompt', question.prompt);
+  const bubblePrompt = create('div', 'pirate-bubble-prompt');
+  appendRichText(bubblePrompt, question.prompt);
   const bubbleFeedback = create('div', 'pirate-bubble-feedback');
   bubbleFeedback.hidden = true;
   const bubbleAction = create('div', 'pirate-bubble-action');

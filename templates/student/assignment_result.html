@@ -1,5 +1,5 @@
 {% extends "student/base.html" %}
-{% load static %}
+{% load static rich_text %}
 {% block title %}Kết quả: {{ assignment.title }} | Sunny Edu{% endblock %}
 
 {% block head %}
@@ -450,7 +450,7 @@
           </div>
         </div>
 
-        <div class="q-prompt">{{ q.prompt }}</div>
+        <div class="q-prompt">{{ q.prompt|render_underline }}</div>
         {% if q.image_url or q.question.image_url %}
           {% with img_src=q.image_url|default:q.question.image_url %}
             <div style="margin: 10px 0 14px 0;">
@@ -531,7 +531,7 @@
           <div class="result-options-list">
             {% for opt in q.options_info %}
               <div class="result-opt-item {% if opt.is_selected and opt.is_correct %}opt-correct-chosen{% elif opt.is_selected and not opt.is_correct %}opt-wrong-chosen{% elif not opt.is_selected and opt.is_correct %}opt-missed-target{% endif %}">
-                <span>{{ opt.content }}</span>
+                <span>{{ opt.content|render_underline }}</span>
                 <span>
                   {% if opt.is_selected and opt.is_correct %}
                     <strong style="color:#15803d">✓ Đã chọn (Chính xác)</strong>

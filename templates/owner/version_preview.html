@@ -1,4 +1,5 @@
 {% extends "owner/base.html" %}
+{% load rich_text %}
 {% block title %}Xem trước đề: {{ exam.title }} | Sunny Edu{% endblock %}
 {% block content %}
 <a class="back-link" href="{% url 'owner_version_editor' exam.id version.id %}"><span class="btn-mascot btn-mascot-left" aria-hidden="true"></span> Quay lại trình soạn đề</a>
@@ -18,7 +19,7 @@
       </div>
     {% endif %}
     <span class="question-number">Câu {{ q.position }} · {{ q.skill }} · {{ q.max_points }} điểm</span>
-    <p style="white-space:pre-line"><strong>{{ q.prompt }}</strong></p>
+    <p style="white-space:pre-line"><strong>{{ q.prompt|render_underline }}</strong></p>
     {% if q.image_url %}
       <div style="margin: 10px 0 14px 0;">
         {% if "_audio" in q.image_url %}
@@ -30,7 +31,7 @@
     {% endif %}
     {% if q.type == 'SINGLE_CHOICE' or q.type == 'MULTIPLE_CHOICE' %}
       {% for o in q.options.all %}
-        <div class="option"><input disabled type="{% if q.type == 'SINGLE_CHOICE' %}radio{% else %}checkbox{% endif %}"> <span>{{ o.key }}. {{ o.content }}</span></div>
+        <div class="option"><input disabled type="{% if q.type == 'SINGLE_CHOICE' %}radio{% else %}checkbox{% endif %}"> <span>{{ o.key }}. {{ o.content|render_underline }}</span></div>
       {% endfor %}
     {% elif q.type == 'SENTENCE_TRANSFORM' or q.type == 'WORD_FORM' %}
       <input disabled type="text" placeholder="{% if q.type == 'WORD_FORM' %}Nhập dạng đúng của từ...{% else %}Nhập câu trả lời của học sinh…{% endif %}">
