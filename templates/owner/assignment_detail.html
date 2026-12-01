@@ -114,7 +114,7 @@
                   <span class="muted">Chưa giao</span>
                 {% endif %}
               </td>
-              <td data-sort-val="{{ row.max_attempts|default:0 }}">{% if row.is_assigned %}{{ row.max_attempts }} lần{% else %}—{% endif %}</td>
+              <td data-sort-val="{{ row.max_attempts|default:0 }}">{% if row.is_assigned %}{% if assignment.mode == 'PRACTICE' %}Không giới hạn{% else %}{{ row.max_attempts }} lần{% endif %}{% else %}—{% endif %}</td>
               <td>
                 <button type="button" class="button primary st-action-btn"
                   data-detail-single="class"
@@ -251,7 +251,7 @@
                   <span class="muted">Chưa giao</span>
                 {% endif %}
               </td>
-              <td data-sort-val="{{ row.max_attempts|default:0 }}">{% if row.is_assigned %}{{ row.attempts_used }} / {{ row.max_attempts }} lần{% else %}—{% endif %}</td>
+              <td data-sort-val="{{ row.max_attempts|default:0 }}">{% if row.is_assigned %}{% if assignment.mode == 'PRACTICE' %}Không giới hạn{% else %}{{ row.attempts_used }} / {{ row.max_attempts }} lần{% endif %}{% else %}—{% endif %}</td>
               <td style="white-space:nowrap">
                 <div class="inline-form" style="flex-wrap:nowrap">
                   <button type="button" class="button primary st-action-btn"
@@ -321,17 +321,23 @@
           <label for="detail-sched-due">Thời hạn nộp bài</label>
           <input id="detail-sched-due" name="due_at" type="datetime-local" required data-default-due="{{ default_due|date:'Y-m-d\TH:i' }}" value="{{ default_due|date:'Y-m-d\TH:i' }}">
         </div>
-        <div class="owner-grid-2">
+        <div class="field-group" style="margin:0">
+          <label for="detail-sched-mode">Hình thức giao bài</label>
+          <select id="detail-sched-mode" name="mode">
+            <option value="PRACTICE" {% if assignment.mode == 'PRACTICE' %}selected{% endif %}>Luyện tập (không giới hạn đến khi đóng bài)</option>
+            <option value="EXAM" {% if assignment.mode == 'EXAM' %}selected{% endif %}>Giao đề kiểm tra (giới hạn số lần làm)</option>
+          </select>
+        </div>
+        <div data-mode-only="PRACTICE" {% if assignment.mode != 'PRACTICE' %}hidden{% endif %}>
+          <p class="hint" style="margin:0">Học sinh làm lại không giới hạn cho đến khi đóng bài; đáp án luôn hiện ngay sau mỗi câu.</p>
+        </div>
+        <div data-mode-only="EXAM" {% if assignment.mode != 'EXAM' %}hidden{% endif %} class="card-stack" style="gap:12px">
           <div class="field-group" style="margin:0">
-            <label class="schedule-tries-label" for="detail-sched-tries">Số lần được làm lại</label>
-            <input id="detail-sched-tries" name="max_attempts" type="number" min="1" max="5" value="1" required>
+            <label class="schedule-tries-label" for="detail-sched-tries">Số lần được làm</label>
+            <input id="detail-sched-tries" name="max_attempts" type="number" min="1" max="20" value="1" required>
           </div>
           <div class="field-group" style="margin:0">
-            <label for="detail-sched-mode">Chế độ làm bài</label>
-            <select id="detail-sched-mode" name="mode">
-              <option value="PRACTICE" {% if assignment.mode == 'PRACTICE' %}selected{% endif %}>Luyện tập</option>
-              <option value="EXAM" {% if assignment.mode == 'EXAM' %}selected{% endif %}>Bài kiểm tra</option>
-            </select>
+            <label class="check-row"><input type="checkbox" role="switch" name="instant_feedback" {% if assignment.instant_feedback %}checked{% endif %}> <span>Hiện đáp án ngay sau mỗi câu</span></label>
           </div>
         </div>
       </div>

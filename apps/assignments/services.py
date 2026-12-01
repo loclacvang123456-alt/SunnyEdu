@@ -1,3 +1,8 @@
+import hashlib
+import hmac
+import json
+from decimal import Decimal
+from django.conf import settings
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import IntegrityError, transaction
 from django.utils import timezone
@@ -7,6 +12,10 @@ from apps.content.models import QuestionOption
 
 class ConflictError(Exception):
     pass
+
+
+def question_order_key(attempt_id, question_id):
+    return hmac.new(settings.SECRET_KEY.encode(), f'{attempt_id}:question:{question_id}'.encode(), hashlib.sha256).digest()
 
 
 def course_access_allowed(assignment_id, student):
@@ -40,8 +49,8 @@ def start_attempt(recipient_id, student):
     check_window(recipient)
     if recipient.current_attempt_id:
         current = recipient.current_attempt
-        allowed_tries = min(recipient.max_attempts or 1, 5)
-        if current.status in ('SUBMITTED', 'GRADED') and current.attempt_no < allowed_tries:
+        unlimited = recipient.assignment.mode == 'PRACTICE'
+        if current.status in ('SUBMITTED', 'GRADED') and (unlimited or current.attempt_no < (recipient.max_attempts or 1)):
             attempt = Attempt.objects.create(recipient=recipient, attempt_no=current.attempt_no + 1)
             Response.objects.bulk_create([Response(attempt=attempt, question=q) for q in recipient.assignment.version.questions.all()])
             recipient.current_attempt = attempt
@@ -65,6 +74,8 @@ def save_response(attempt_id, question_id, student, expected_revision, text_answ
     response = Response.objects.select_for_update().select_related('question').get(attempt=attempt, question_id=question_id)
     if PracticeShot.objects.filter(response=response).exists():
         raise ConflictError('SHOT_LOCKED')
+    if response.checked_feedback is not None:
+        raise ConflictError('CHECKED_LOCKED')
     if response.revision != expected_revision:
         raise ConflictError(response.revision)
     question = response.question
@@ -181,10 +192,82 @@ def fire_practice_shot(attempt_id, question_id, student, option_id, expected_rev
     except IntegrityError as exc:
         raise ConflictError('IDEMPOTENCY_CONFLICT') from exc
 
+def auto_grade(response):
+    """Auto-grade objective question types; return (points, feedback) or None for manual grading."""
+    q = response.question
+    if q.type in ('SINGLE_CHOICE', 'MULTIPLE_CHOICE', 'STRESS_CHOICE'):
+        selected = {o.id for o in response.options.all()}
+        correct = {x.option_id for x in q.answer_keys.all()}
+        points = q.max_points if selected == correct and bool(correct) else Decimal('0')
+        return points, ''
+    if q.type == 'MATCH_IMAGE':
+        images = list(q.match_images.select_related('answer_key', 'image_asset'))
+        if any(image.image_asset.status != 'READY' for image in images):
+            raise ValidationError('Ảnh trong câu nối chưa sẵn sàng.')
+        correct = {str(image.id): str(image.answer_key.word_id) for image in images}
+        selected = {pair['image_id']: pair['word_id'] for pair in response.match_pairs}
+        points = q.max_points if selected == correct and len(correct) >= 2 else Decimal('0')
+        return points, ''
+    if q.type == 'WORD_ORDER':
+        options = list(q.options.all())
+        selected = response.ordered_option_ids
+        by_id = {str(option.pk): option.content for option in options}
+        correct = [option.content for option in options]
+        selected_words = [by_id.get(option_id) for option_id in selected]
+        points = q.max_points if len(selected_words) == len(correct) and selected_words == correct else Decimal('0')
+        return points, ''
+    if q.type == 'SENTENCE_TRANSFORM':
+        from .sentence_transform_service import grade_sentence_transform
+        options = list(q.options.all())
+        standard_answer = options[0].content if options else (q.explanation or '')
+        student_answer = response.text_answer or ''
+        res = grade_sentence_transform(student_answer, standard_answer, q.max_points)
+        return res['points'], json.dumps(res, default=str)
+    if q.type == 'WORD_FORM':
+        from .sentence_transform_service import grade_word_form
+        options = list(q.options.all())
+        standard_answer = options[0].content if options else (q.explanation or '')
+        student_answer = response.text_answer or ''
+        res = grade_word_form(student_answer, standard_answer, q.max_points)
+        return res['points'], json.dumps(res, default=str)
+    return None
+
+
+def instant_feedback_payload(response, points):
+    q = response.question
+    payload = {'correct': Decimal(str(points)) >= q.max_points}
+    if q.type in ('SINGLE_CHOICE', 'MULTIPLE_CHOICE', 'STRESS_CHOICE'):
+        payload['correct_option_ids'] = [str(k.option_id) for k in q.answer_keys.all()]
+    elif q.type == 'WORD_ORDER':
+        payload['correct_answer'] = ' '.join(o.content for o in q.options.all())
+    elif q.type in ('SENTENCE_TRANSFORM', 'WORD_FORM'):
+        options = list(q.options.all())
+        payload['correct_answer'] = options[0].content if options else (q.explanation or '')
+    elif q.type == 'MATCH_IMAGE':
+        payload['correct_pairs'] = [
+            {'image_id': str(i.id), 'word_id': str(i.answer_key.word_id)}
+            for i in q.match_images.select_related('answer_key')
+        ]
+    return payload
+
+
+@transaction.atomic
+def check_response(attempt_id, question_id, student, expected_revision, text_answer=None, option_ids=None, ordered_option_ids=None, match_pairs=None):
+    a = Attempt.objects.select_related('recipient__assignment').get(pk=attempt_id, recipient__student=student).recipient.assignment
+    if not a.shows_instant_feedback:
+        raise PermissionDenied
+    response, attempt = save_response(attempt_id, question_id, student, expected_revision, text_answer, option_ids, ordered_option_ids, match_pairs)
+    graded = auto_grade(response)
+    if graded is None:
+        raise ValidationError('Câu này giáo viên sẽ chấm, chưa có đáp án ngay.')
+    payload = instant_feedback_payload(response, graded[0])
+    response.checked_feedback = payload
+    response.save(update_fields=['checked_feedback'])
+    return response, attempt, payload
+
+
 @transaction.atomic
 def submit_attempt(attempt_id, student, expected_revision, key):
-    import hashlib
-    from decimal import Decimal
     from .models import SubmissionRequest
     from apps.grading.models import Grade, CriterionScore
     from apps.grading.services import ensure_suggested_error
@@ -214,55 +297,9 @@ def submit_attempt(attempt_id, student, expected_revision, key):
     for response in responses:
         q = response.question
         grade = None
-        if q.type in ('SINGLE_CHOICE', 'MULTIPLE_CHOICE', 'STRESS_CHOICE'):
-            selected = {o.id for o in response.options.all()}
-            correct = {x.option_id for x in q.answer_keys.all()}
-            points = q.max_points if selected == correct and bool(correct) else Decimal('0')
-            grade = Grade.objects.create(response=response, source='AUTO', points=points, graded_at=now)
-        elif q.type == 'MATCH_IMAGE':
-            images = list(q.match_images.select_related('answer_key', 'image_asset'))
-            if any(image.image_asset.status != 'READY' for image in images):
-                raise ValidationError('Ảnh trong câu nối chưa sẵn sàng.')
-            correct = {str(image.id): str(image.answer_key.word_id) for image in images}
-            selected = {pair['image_id']: pair['word_id'] for pair in response.match_pairs}
-            points = q.max_points if selected == correct and len(correct) >= 2 else Decimal('0')
-            grade = Grade.objects.create(response=response, source='AUTO', points=points, graded_at=now)
-        elif q.type == 'WORD_ORDER':
-            options = list(q.options.all())
-            selected = response.ordered_option_ids
-            by_id = {str(option.pk): option.content for option in options}
-            correct = [option.content for option in options]
-            selected_words = [by_id.get(option_id) for option_id in selected]
-            points = q.max_points if len(selected_words) == len(correct) and selected_words == correct else Decimal('0')
-            grade = Grade.objects.create(response=response, source='AUTO', points=points, graded_at=now)
-        elif q.type == 'SENTENCE_TRANSFORM':
-            import json
-            from .sentence_transform_service import grade_sentence_transform
-            options = list(q.options.all())
-            standard_answer = options[0].content if options else (q.explanation or '')
-            student_answer = response.text_answer or ''
-            res = grade_sentence_transform(student_answer, standard_answer, q.max_points)
-            grade = Grade.objects.create(
-                response=response,
-                source='AUTO',
-                points=res['points'],
-                feedback=json.dumps(res, default=str),
-                graded_at=now,
-            )
-        elif q.type == 'WORD_FORM':
-            import json
-            from .sentence_transform_service import grade_word_form
-            options = list(q.options.all())
-            standard_answer = options[0].content if options else (q.explanation or '')
-            student_answer = response.text_answer or ''
-            res = grade_word_form(student_answer, standard_answer, q.max_points)
-            grade = Grade.objects.create(
-                response=response,
-                source='AUTO',
-                points=res['points'],
-                feedback=json.dumps(res, default=str),
-                graded_at=now,
-            )
+        graded = auto_grade(response)
+        if graded is not None:
+            grade = Grade.objects.create(response=response, source='AUTO', points=graded[0], feedback=graded[1], graded_at=now)
         elif (q.type == 'TEXT' and not response.text_answer.strip()) or (q.type == 'AUDIO' and not response.audio_asset_id):
             grade = Grade.objects.create(response=response, source='AUTO', points=Decimal('0'), feedback='Không có câu trả lời', graded_at=now)
             criteria = list(q.criteria.all())

@@ -1,0 +1,71 @@
+from django.core.exceptions import ValidationError
+from django.test import TestCase
+
+from apps.accounts.models import User
+from apps.content.editor_services import merge_questions_into_new_exam
+from apps.content.models import AnswerKeyOption, Exam, ExamVersion, Question, QuestionOption
+
+
+class ExamMergeTests(TestCase):
+    def setUp(self):
+        self.owner = User.objects.create_user(username="owner_merge", role=User.Role.OWNER, display_name="Owner Merge")
+        self.other_owner = User.objects.create_user(username="other_merge", role=User.Role.STUDENT, display_name="Other")
+
+        exam1 = Exam.objects.create(created_by=self.owner, title="Exam 1")
+        v1 = ExamVersion.objects.create(exam=exam1, number=1, status=ExamVersion.Status.PUBLISHED)
+        self.q1 = Question.objects.create(
+            version=v1,
+            position=1,
+            type=Question.Type.SINGLE_CHOICE,
+            skill=Question.Skill.READING,
+            difficulty=Question.Difficulty.STANDARD,
+            prompt="Question 1",
+            max_points="1.00",
+            image_url="/media/q1.png",
+        )
+        o1a = QuestionOption.objects.create(question=self.q1, key="A", position=1, content="A1")
+        QuestionOption.objects.create(question=self.q1, key="B", position=2, content="B1")
+        AnswerKeyOption.objects.create(question=self.q1, option=o1a)
+
+        exam2 = Exam.objects.create(created_by=self.owner, title="Exam 2")
+        v2 = ExamVersion.objects.create(exam=exam2, number=1, status=ExamVersion.Status.PUBLISHED)
+        self.q2 = Question.objects.create(
+            version=v2,
+            position=1,
+            type=Question.Type.WORD_FORM,
+            skill=Question.Skill.WRITING,
+            difficulty=Question.Difficulty.STANDARD,
+            prompt="Question 2",
+            max_points="2.00",
+        )
+        QuestionOption.objects.create(question=self.q2, key="A", position=1, content="running")
+
+        other_exam = Exam.objects.create(created_by=self.other_owner, title="Other Exam")
+        other_v = ExamVersion.objects.create(exam=other_exam, number=1, status=ExamVersion.Status.PUBLISHED)
+        self.other_q = Question.objects.create(
+            version=other_v,
+            position=1,
+            type=Question.Type.WORD_FORM,
+            skill=Question.Skill.WRITING,
+            difficulty=Question.Difficulty.STANDARD,
+            prompt="Other Q",
+            max_points="1.00",
+        )
+
+    def test_merge_questions_preserves_order_and_copies_fields(self):
+        merged = merge_questions_into_new_exam(self.owner, "Merged Exam", [self.q2.id, self.q1.id])
+        self.assertEqual(merged.status, ExamVersion.Status.DRAFT)
+        self.assertEqual(merged.exam.title, "Merged Exam")
+
+        questions = list(merged.questions.order_by("position"))
+        self.assertEqual(len(questions), 2)
+        self.assertEqual([q.position for q in questions], [1, 2])
+        self.assertEqual([q.prompt for q in questions], ["Question 2", "Question 1"])
+        self.assertEqual(questions[1].image_url, "/media/q1.png")
+        self.assertEqual(questions[1].options.count(), 2)
+        self.assertEqual(questions[1].answer_keys.count(), 1)
+        self.assertEqual(questions[0].options.first().content, "running")
+
+    def test_merge_rejects_other_owner_question(self):
+        with self.assertRaises(ValidationError):
+            merge_questions_into_new_exam(self.owner, "Bad Merge", [self.q1.id, self.other_q.id])

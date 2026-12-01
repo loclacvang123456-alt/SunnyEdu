@@ -33,13 +33,30 @@
           </div>
         </div>
 
-        <div class="owner-grid-2" style="margin-bottom:16px;">
+        <div class="owner-grid-2" style="margin-bottom:12px;">
+          <div class="field-group" style="margin:0;">
+            <label for="quick-assign-mode" style="font-weight:600;">Hình thức giao bài</label>
+            <select name="mode" id="quick-assign-mode">
+              <option value="PRACTICE" selected>Luyện tập (không giới hạn đến khi đóng bài)</option>
+              <option value="EXAM">Giao đề kiểm tra (giới hạn số lần làm)</option>
+            </select>
+          </div>
+          <div class="field-group" style="margin:0;" data-mode-only="EXAM" hidden>
+            <label for="quick-assign-tries" style="font-weight:600;">Số lần được làm</label>
+            <input type="number" name="max_attempts" id="quick-assign-tries" min="1" max="20" value="1">
+          </div>
+        </div>
+
+        <div data-mode-only="PRACTICE" style="margin-bottom:16px;">
+          <p class="hint" style="margin:0 0 8px;">Học sinh làm lại không giới hạn cho đến khi đóng bài; đáp án luôn hiện ngay sau mỗi câu.</p>
           <div class="field-group" id="quick-assign-game" hidden style="margin:0;">
-            <label class="check-row"><input type="checkbox" name="game_feedback_enabled" {% if missing_pirate_assets %}disabled{% endif %}> <span>Bắn thuyền (hiện đúng/sai ngay)</span></label>
+            <label class="check-row"><input type="checkbox" role="switch" name="game_feedback_enabled" {% if missing_pirate_assets %}disabled{% endif %}> <span>Bắn thuyền (hiện đúng/sai ngay)</span></label>
             <p class="hint">Chỉ áp dụng cho bài có câu trắc nghiệm một đáp án phù hợp.</p>
           </div>
+        </div>
+        <div data-mode-only="EXAM" hidden style="margin-bottom:16px;">
           <div class="field-group" style="margin:0;">
-            <label class="check-row"><input type="checkbox" name="instant_feedback"> <span>Hiện kết quả luôn sau mỗi câu (Học sinh biết ngay đúng/sai)</span></label>
+            <label class="check-row"><input type="checkbox" role="switch" name="instant_feedback"> <span>Hiện đáp án ngay sau mỗi câu</span></label>
             <p class="hint">Học sinh làm đúng/sai hiện luôn, sai tô xanh đáp án đúng, có âm thanh và hiệu ứng.</p>
           </div>
         </div>

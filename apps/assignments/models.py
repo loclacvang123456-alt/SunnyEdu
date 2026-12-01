@@ -25,6 +25,10 @@ class Assignment(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
+    @property
+    def shows_instant_feedback(self):
+        return self.mode == 'PRACTICE' or self.instant_feedback
+
     class Meta:
         constraints = [models.CheckConstraint(condition=Q(opens_at__lt=models.F('due_at')) & (Q(late_until__isnull=True) | Q(due_at__lte=models.F('late_until'))), name='assignment_valid_dates'), models.CheckConstraint(condition=Q(mode__in=['PRACTICE', 'EXAM']), name='assignment_mode_valid'), models.CheckConstraint(condition=Q(game_feedback_enabled=False) | Q(mode='PRACTICE'), name='game_feedback_practice_only')]
 
@@ -87,7 +91,7 @@ class Attempt(models.Model):
     visibility_reviewed_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
-        constraints = [models.UniqueConstraint(fields=['recipient', 'attempt_no'], name='unique_attempt_number'), models.UniqueConstraint(fields=['recipient'], condition=Q(status='IN_PROGRESS'), name='unique_active_attempt'), models.CheckConstraint(condition=Q(attempt_no__gte=1, attempt_no__lte=5), name='attempt_number_range')]
+        constraints = [models.UniqueConstraint(fields=['recipient', 'attempt_no'], name='unique_attempt_number'), models.UniqueConstraint(fields=['recipient'], condition=Q(status='IN_PROGRESS'), name='unique_active_attempt'), models.CheckConstraint(condition=Q(attempt_no__gte=1), name='attempt_number_range')]
 
 
 class AttemptVisibilityEvent(models.Model):
@@ -109,6 +113,7 @@ class Response(models.Model):
     ordered_option_ids = models.JSONField(default=list, blank=True)
     match_pairs = models.JSONField(default=list, blank=True)
     audio_asset = models.ForeignKey('content.Asset', null=True, blank=True, on_delete=models.PROTECT)
+    checked_feedback = models.JSONField(null=True, blank=True)
     revision = models.PositiveIntegerField(default=0)
     options = models.ManyToManyField('content.QuestionOption', through='ResponseOption')
     updated_at = models.DateTimeField(auto_now=True)

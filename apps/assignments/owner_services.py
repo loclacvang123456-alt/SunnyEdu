@@ -313,7 +313,7 @@ def exempt_recipient(owner, recipient_id, reason):
 
 @transaction.atomic
 def grant_retake(owner, recipient_id, reason):
-    """Issue a replacement Attempt (up to 5) while preserving old history and ranking invariants."""
+    """Issue a replacement Attempt while preserving old history and ranking invariants."""
     target = AssignmentRecipient.objects.select_related("assignment__version__exam").get(pk=recipient_id, assignment__version__exam__created_by=owner)
     periods = _lock_linked_periods(target.assignment_id, student_id=target.student_id)
     assignment = Assignment.objects.select_for_update().get(pk=target.assignment_id)
@@ -333,8 +333,6 @@ def grant_retake(owner, recipient_id, reason):
     current = Attempt.objects.select_for_update().get(pk=recipient.current_attempt_id)
     if current.status not in ("SUBMITTED", "GRADED", "VOID"):
         raise ValidationError("Lần làm hiện tại chưa nộp nên không cần cấp làm lại.")
-    if current.attempt_no >= 5:
-        raise ValidationError("Đã đạt tối đa 5 lần làm cho bài này.")
 
     if any(p.status == "ACTIVE" for p in periods) and current.status != "VOID":
         current.status = "VOID"
@@ -370,7 +368,7 @@ def release_answers(owner, assignment_id, expected_revision):
 
 
 @transaction.atomic
-def assign_targets_with_schedule(owner, assignment_ids, class_ids, student_ids, due_at, max_attempts=1, mode=None):
+def assign_targets_with_schedule(owner, assignment_ids, class_ids, student_ids, due_at, max_attempts=1, mode=None, instant_feedback=None):
     """Assign one or more assignments to selected classes and/or individual students with custom due_at & max_attempts."""
     from apps.content.models import CourseExercise
 
@@ -391,9 +389,9 @@ def assign_targets_with_schedule(owner, assignment_ids, class_ids, student_ids, 
             raise ValueError
         max_attempts_int = int(max_attempts)
     except (TypeError, ValueError) as exc:
-        raise ValidationError("Số lần được làm thử (try) phải là số nguyên từ 1 đến 5.") from exc
-    if not 1 <= max_attempts_int <= 5:
-        raise ValidationError("Số lần được làm thử (try) phải từ 1 đến 5.")
+        raise ValidationError("Số lần được làm thử (try) phải là số nguyên từ 1 đến 20.") from exc
+    if not 1 <= max_attempts_int <= 20:
+        raise ValidationError("Số lần được làm thử (try) phải từ 1 đến 20.")
     if mode is not None and mode != "":
         if mode not in ("PRACTICE", "EXAM"):
             raise ValidationError("Chế độ làm bài phải là luyện tập hoặc kiểm tra.")
@@ -461,8 +459,10 @@ def assign_targets_with_schedule(owner, assignment_ids, class_ids, student_ids, 
             assignment.mode = mode
             if mode == "EXAM" and assignment.game_feedback_enabled:
                 assignment.game_feedback_enabled = False
+        if instant_feedback is not None:
+            assignment.instant_feedback = bool(instant_feedback)
         assignment.revision += 1
-        assignment.save(update_fields=["status", "published_at", "opens_at", "due_at", "late_until", "mode", "game_feedback_enabled", "revision", "updated_at"])
+        assignment.save(update_fields=["status", "published_at", "opens_at", "due_at", "late_until", "mode", "game_feedback_enabled", "instant_feedback", "revision", "updated_at"])
 
         if classes_to_link:
             for ce in CourseExercise.objects.filter(assignment=assignment).select_related("course"):

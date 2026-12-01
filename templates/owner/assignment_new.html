@@ -19,21 +19,30 @@
           <input id="a-title" name="title" required maxlength="200" placeholder="VD: Tuần 4 — Listening &amp; Writing">
         </div>
         <div class="field-group">
-          <label for="a-mode">Cách học sinh làm bài</label>
+          <label for="a-mode">Hình thức giao bài</label>
           <select id="a-mode" name="mode">
-            <option value="PRACTICE">Luyện tập: từng câu một</option>
-            <option value="EXAM">Kiểm tra: hiển thị các câu như bài thi</option>
+            <option value="PRACTICE">Luyện tập (không giới hạn đến khi đóng bài)</option>
+            <option value="EXAM">Giao đề kiểm tra (giới hạn số lần làm)</option>
           </select>
           <p class="hint">Không đổi được sau khi giao.</p>
         </div>
-        <div class="field-group">
-          <label class="check-row"><input type="checkbox" name="game_feedback_enabled" {% if missing_pirate_assets %}disabled{% endif %}> <span>Bắn thuyền · hiện đúng sai ngay</span></label>
-          <p class="hint">Chỉ dùng cho bài luyện tập, không tính xếp hạng. Sau khi giao không thể đổi đáp án.</p>
-          {% if missing_pirate_assets %}<p class="hint">Game thiếu {{ missing_pirate_assets|length }} ảnh.</p>{% endif %}
+        <div data-mode-only="PRACTICE">
+          <p class="hint" style="margin-bottom:12px;">Học sinh làm lại không giới hạn cho đến khi đóng bài; đáp án luôn hiện ngay sau mỗi câu.</p>
+          <div class="field-group">
+            <label class="check-row"><input type="checkbox" role="switch" name="game_feedback_enabled" {% if missing_pirate_assets %}disabled{% endif %}> <span>Bắn thuyền · hiện đúng sai ngay</span></label>
+            <p class="hint">Chỉ dùng cho bài luyện tập, không tính xếp hạng. Sau khi giao không thể đổi đáp án.</p>
+            {% if missing_pirate_assets %}<p class="hint">Game thiếu {{ missing_pirate_assets|length }} ảnh.</p>{% endif %}
+          </div>
         </div>
-        <div class="field-group">
-          <label class="check-row"><input type="checkbox" name="instant_feedback" id="a-instant-feedback"> <span>Hiện kết quả luôn sau mỗi câu (Học sinh biết ngay đúng/sai)</span></label>
-          <p class="hint">Học sinh chọn xong đáp án sẽ biết ngay đúng hay sai, nếu sai sẽ tô xanh đáp án đúng kèm âm thanh & hiệu ứng.</p>
+        <div data-mode-only="EXAM" hidden>
+          <div class="field-group">
+            <label for="a-max-attempts">Số lần được làm</label>
+            <input id="a-max-attempts" name="max_attempts" type="number" min="1" max="20" value="1">
+          </div>
+          <div class="field-group">
+            <label class="check-row"><input type="checkbox" role="switch" name="instant_feedback" id="a-instant-feedback"> <span>Hiện đáp án ngay sau mỗi câu</span></label>
+            <p class="hint">Học sinh chọn xong đáp án sẽ biết ngay đúng hay sai, nếu sai sẽ tô xanh đáp án đúng kèm âm thanh & hiệu ứng.</p>
+          </div>
         </div>
         <div class="field-group">
           <label for="a-version">Đề đã phát hành</label>

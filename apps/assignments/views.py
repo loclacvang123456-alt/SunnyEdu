@@ -8,7 +8,7 @@ from django.shortcuts import get_object_or_404
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST, require_http_methods
 from .models import AssignmentRecipient, Attempt, PracticeShot, Response
-from .services import ConflictError, course_access_allowed, fire_practice_shot, start_attempt, save_response
+from .services import ConflictError, check_response, course_access_allowed, fire_practice_shot, question_order_key, start_attempt, save_response
 
 
 def error(code, message, status):
@@ -52,22 +52,24 @@ def attempt_detail(request, attempt_id):
         return error('NOT_AVAILABLE', 'Bài này không còn khả dụng.', 403)
     assignment = attempt.recipient.assignment
     result = []
-    for response in attempt.responses.select_related('question__passage', 'practice_shot').prefetch_related('question__options', 'options', 'question__answer_keys'):
+    responses = sorted(
+        attempt.responses.select_related('question__passage', 'practice_shot').prefetch_related('question__options', 'options', 'question__answer_keys'),
+        key=lambda r: question_order_key(attempt.id, r.question_id),
+    )
+    for index, response in enumerate(responses, start=1):
         question = response.question
         options = list(question.options.all())
         if question.type == 'WORD_ORDER':
             correct_words = [option.content for option in options]
             options.sort(key=lambda option: hmac.new(settings.SECRET_KEY.encode(), f'{attempt.id}:{option.id}'.encode(), hashlib.sha256).digest())
             if [option.content for option in options] == correct_words:
-                for index in range(1, len(options)):
-                    if options[index].content != options[0].content:
-                        options[0], options[index] = options[index], options[0]
+                for i in range(1, len(options)):
+                    if options[i].content != options[0].content:
+                        options[0], options[i] = options[i], options[0]
                         break
         elif question.type in ('SINGLE_CHOICE', 'MULTIPLE_CHOICE'):
             options.sort(key=lambda option: hmac.new(settings.SECRET_KEY.encode(), f'{attempt.id}:option:{option.id}'.encode(), hashlib.sha256).digest())
-        item = {'response_id': str(response.id), 'question_id': str(question.id), 'position': question.position, 'type': question.type, 'pirate_game': question.pirate_game, 'prompt': question.prompt, 'max_points': str(question.max_points), 'passage_text': question.passage.text_body if question.passage_id else '', 'options': [{'id': str(o.id), 'content': o.content} for o in options] if question.type in ('SINGLE_CHOICE', 'MULTIPLE_CHOICE', 'STRESS_CHOICE', 'WORD_ORDER') else [], 'response_revision': response.revision, 'text_answer': response.text_answer, 'selected_options': [str(o.id) for o in response.options.all()], 'ordered_option_ids': response.ordered_option_ids if question.type == 'WORD_ORDER' else [], 'image_url': question.image_url}
-        if assignment.instant_feedback:
-            item['correct_option_ids'] = [str(k.option_id) for k in question.answer_keys.all()]
+        item = {'response_id': str(response.id), 'question_id': str(question.id), 'position': index, 'type': question.type, 'pirate_game': question.pirate_game, 'prompt': question.prompt, 'max_points': str(question.max_points), 'passage_text': question.passage.text_body if question.passage_id else '', 'options': [{'id': str(o.id), 'content': o.content} for o in options] if question.type in ('SINGLE_CHOICE', 'MULTIPLE_CHOICE', 'STRESS_CHOICE', 'WORD_ORDER') else [], 'response_revision': response.revision, 'text_answer': response.text_answer, 'selected_options': [str(o.id) for o in response.options.all()], 'ordered_option_ids': response.ordered_option_ids if question.type == 'WORD_ORDER' else [], 'image_url': question.image_url, 'feedback': response.checked_feedback}
         try:
             shot = response.practice_shot
         except PracticeShot.DoesNotExist:
@@ -82,7 +84,7 @@ def attempt_detail(request, attempt_id):
             item['match_words'] = [{'id': str(word.id), 'text': word.text} for word in words]
             item['match_pairs'] = response.match_pairs
         result.append(item)
-    return JsonResponse({'data': {'id': str(attempt.id), 'status': attempt.status, 'revision': attempt.revision, 'game_feedback_enabled': assignment.mode == 'PRACTICE' and assignment.game_feedback_enabled, 'instant_feedback': bool(assignment.instant_feedback), 'questions': result}})
+    return JsonResponse({'data': {'id': str(attempt.id), 'status': attempt.status, 'revision': attempt.revision, 'game_feedback_enabled': assignment.mode == 'PRACTICE' and assignment.game_feedback_enabled, 'instant_feedback': assignment.shows_instant_feedback, 'questions': result}})
 
 
 def shot_receipt(shot):
@@ -137,6 +139,32 @@ def save(request, attempt_id, question_id):
     except ValidationError as exc:
         return error('INVALID_INPUT', '; '.join(exc.messages), 422)
     return JsonResponse({'data': {'response_revision': response.revision, 'attempt_revision': attempt.revision, 'saved_at': response.updated_at.isoformat()}})
+
+
+@never_cache
+@require_POST
+def check(request, attempt_id, question_id):
+    if not student_required(request):
+        return error('UNAUTHENTICATED', 'Vui lòng đăng nhập.', 401)
+    try:
+        data = json.loads(request.body)
+        if not isinstance(data, dict) or type(data.get('expected_revision')) is not int:
+            raise ValueError
+        response, attempt, feedback = check_response(
+            attempt_id, question_id, request.user, data['expected_revision'],
+            data.get('text_answer'), data.get('option_ids'), data.get('ordered_option_ids'), data.get('match_pairs'),
+        )
+    except (ValueError, TypeError, json.JSONDecodeError):
+        return error('INVALID_INPUT', 'Dữ liệu không hợp lệ.', 422)
+    except (Attempt.DoesNotExist, Response.DoesNotExist):
+        return error('NOT_FOUND', 'Không tìm thấy bài.', 404)
+    except ConflictError as exc:
+        return JsonResponse({'error': {'code': 'CONFLICT', 'message': 'Câu trả lời đã thay đổi.', 'current_revision': exc.args[0]}}, status=409)
+    except PermissionDenied:
+        return error('NOT_AVAILABLE', 'Câu này không hiện đáp án ngay.', 403)
+    except ValidationError as exc:
+        return error('INVALID_INPUT', '; '.join(exc.messages), 422)
+    return JsonResponse({'data': {'response_revision': response.revision, 'attempt_revision': attempt.revision, 'feedback': feedback}})
 
 @never_cache
 @require_POST

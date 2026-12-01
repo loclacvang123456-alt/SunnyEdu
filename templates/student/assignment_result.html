@@ -379,7 +379,15 @@
     <a href="{% url 'student_dashboard' %}" class="back-btn">
       <span class="btn-mascot btn-mascot-left" aria-hidden="true"></span> Quay lại danh sách bài tập
     </a>
-    <span class="pill pill-success">Đã hoàn thành</span>
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+      {% if can_retake %}
+      <form method="post" action="{% url 'student_assignment' assignment.id %}" style="margin:0">
+        {% csrf_token %}
+        <button type="submit" class="button primary">{% if remaining_attempts is None %}Luyện tập lại{% else %}Làm lại (còn {{ remaining_attempts }} lượt){% endif %}</button>
+      </form>
+      {% endif %}
+      <span class="pill pill-success">Đã hoàn thành</span>
+    </div>
   </div>
 
   <!-- Score Hero Overview -->

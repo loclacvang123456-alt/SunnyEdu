@@ -1164,3 +1164,17 @@ recipientSearch?.addEventListener("input", () => {
   document.querySelectorAll("#recipient-list label").forEach((label) => { label.hidden = !normalizeSearch(label.textContent).includes(query); });
 });
 
+function syncModeFields(form) {
+  const modeSelect = form?.querySelector("select[name='mode']");
+  if (!modeSelect) return;
+  const mode = modeSelect.value;
+  form.querySelectorAll("[data-mode-only]").forEach((el) => {
+    el.hidden = el.dataset.modeOnly !== mode;
+  });
+}
+document.querySelectorAll("select[name='mode']").forEach((sel) => {
+  const form = sel.closest("form");
+  syncModeFields(form);
+  sel.addEventListener("change", () => syncModeFields(form));
+});
+

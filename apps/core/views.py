@@ -415,7 +415,7 @@ def student_assignment(request, assignment_id):
     recipient = get_object_or_404(AssignmentRecipient.objects.select_related('assignment', 'current_attempt'), assignment_id=assignment_id, student=request.user, state='ASSIGNED', assignment__status='PUBLISHED')
     if not course_access_allowed(assignment_id, request.user):
         return HttpResponseForbidden('Khóa học chưa được mở cho lớp của em.')
-    if request.method == 'POST' and not recipient.current_attempt_id:
+    if request.method == 'POST':
         from django.core.exceptions import PermissionDenied
         try:
             start_attempt(recipient.id, request.user)
@@ -434,8 +434,9 @@ def student_assignment_result(request, assignment_id):
     if request.user.role != 'STUDENT':
         return HttpResponseForbidden()
 
+    from django.core.exceptions import PermissionDenied
     from apps.assignments.models import AssignmentRecipient
-    from apps.assignments.services import course_access_allowed
+    from apps.assignments.services import check_window, course_access_allowed, question_order_key
     from apps.assignments.sentence_transform_service import grade_sentence_transform, grade_word_form
 
     recipient = get_object_or_404(
@@ -454,10 +455,13 @@ def student_assignment_result(request, assignment_id):
 
     assignment = recipient.assignment
     version = assignment.version
-    show_answer_details = assignment.mode != 'EXAM' or bool(assignment.answers_released_at)
-    questions = list(version.questions.order_by('position', 'id').prefetch_related(
-        'options', 'answer_keys', 'match_images__answer_key', 'match_images__image_asset'
-    ))
+    show_answer_details = assignment.mode != 'EXAM' or bool(assignment.answers_released_at) or assignment.instant_feedback
+    questions = sorted(
+        version.questions.prefetch_related(
+            'options', 'answer_keys', 'match_images__answer_key', 'match_images__image_asset'
+        ),
+        key=lambda q: question_order_key(attempt.id, q.id),
+    )
     responses = {
         r.question_id: r
         for r in attempt.responses.select_related('audio_asset', 'grade').prefetch_related('options').all()
@@ -588,11 +592,21 @@ def student_assignment_result(request, assignment_id):
     total_earned -= deduction
     scale_score = round((float(total_earned) / float(total_max) * 10), 1) if total_max > 0 else 0.0
 
+    try:
+        check_window(recipient)
+        window_open = True
+    except PermissionDenied:
+        window_open = False
+    remaining_attempts = None if assignment.mode == 'PRACTICE' else max(0, (recipient.max_attempts or 1) - attempt.attempt_no)
+    can_retake = window_open and (remaining_attempts is None or remaining_attempts > 0)
+
     return render(request, 'student/assignment_result.html', {
         'assignment': assignment,
         'attempt': attempt,
         'question_results': question_results if show_answer_details else [],
         'show_answer_details': show_answer_details,
+        'can_retake': can_retake,
+        'remaining_attempts': remaining_attempts,
         'total_earned': total_earned,
         'visibility_deduction': deduction,
         'total_max': total_max,

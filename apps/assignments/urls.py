@@ -8,6 +8,7 @@ urlpatterns = [
     path('attempts/<uuid:attempt_id>/reset/', views.reset_practice_game),
     path('attempts/<uuid:attempt_id>/', views.attempt_detail),
     path('attempts/<uuid:attempt_id>/responses/<uuid:question_id>/shot/', views.fire_shot),
+    path('attempts/<uuid:attempt_id>/responses/<uuid:question_id>/check/', views.check),
     path('attempts/<uuid:attempt_id>/responses/<uuid:question_id>/', views.save),
 ]
 

@@ -24,6 +24,7 @@ let submitting = false;
 let requiresReload = false;
 let activeQuestion = 0;
 let practiceEditable = false;
+let feedbackOn = false;
 let visibilityActive = root.dataset.attemptStatus === 'IN_PROGRESS';
 const visibilityKey = `sunny-visibility-${attemptId}`;
 let visibilityInFlight = Promise.resolve();
@@ -238,6 +239,73 @@ function changed(state) {
   clearTimeout(state.timer);
   if (!state.conflict) state.timer = setTimeout(() => save(state), 1000);
   updateStatus();
+}
+
+const CHECK_ON_CHANGE = new Set(['SINGLE_CHOICE', 'STRESS_CHOICE']);
+const CHECKABLE = new Set(['SINGLE_CHOICE', 'MULTIPLE_CHOICE', 'STRESS_CHOICE', 'WORD_ORDER', 'MATCH_IMAGE', 'SENTENCE_TRANSFORM', 'WORD_FORM']);
+
+function addAnswerKey(state, text) {
+  if (!text) return;
+  const box = make('div', `✓ Đáp án đúng: ${text}`, 'instant-answer-key');
+  state.field.append(box);
+}
+
+function showFeedback(state, fb, animate = false) {
+  state.feedback = fb;
+  state.field.disabled = true;
+  state.field.dataset.checked = 'true';
+  state.checkButton?.remove();
+  state.checkButton = null;
+  state.field.querySelectorAll('.instant-answer-key').forEach(el => el.remove());
+  state.renderFeedback?.(fb, animate);
+  if (animate) {
+    if (fb.correct) playCorrectSound();
+    else playWrongSound();
+  }
+}
+
+async function checkAnswer(state) {
+  if (state.checking || state.feedback || state.conflict) return;
+  if (isBlank(state)) { notify('Em hãy trả lời trước khi kiểm tra.', true); return; }
+  clearTimeout(state.timer);
+  state.checking = true;
+  state.field.disabled = true;
+  if (state.checkButton) state.checkButton.disabled = true;
+  try {
+    while (state.saving) await new Promise(resolve => setTimeout(resolve, 50));
+    if (state.conflict) return;
+    const body = {...readInput(state), expected_revision: state.revision};
+    const response = await fetch(`${api}responses/${encodeURIComponent(state.id)}/check/`, {
+      method: 'POST', credentials: 'same-origin',
+      headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrf},
+      body: JSON.stringify(body),
+    });
+    if (response.status === 409) {
+      state.conflict = true;
+      conflictUI(state);
+    } else if (!response.ok) {
+      const payload = await response.json().catch(() => ({}));
+      notify(payload.error?.message || 'Chưa kiểm tra được đáp án.', true);
+    } else {
+      const payload = await response.json();
+      state.revision = payload.data.response_revision;
+      attemptRevision = Math.max(attemptRevision, payload.data.attempt_revision);
+      root.dataset.revision = String(attemptRevision);
+      state.dirty = state.error = false;
+      state.issue.replaceChildren();
+      notify('');
+      showFeedback(state, payload.data.feedback, true);
+    }
+  } catch (err) {
+    notify(err.message || 'Chưa kiểm tra được đáp án.', true);
+  } finally {
+    state.checking = false;
+    if (!state.feedback) {
+      state.field.disabled = false;
+      if (state.checkButton) state.checkButton.disabled = false;
+    }
+    updateStatus();
+  }
 }
 
 /* --- SFX & VFX Synthesizer for Instant Feedback --- */
@@ -557,7 +625,6 @@ function renderQuestion(question, editable, gameEnabled, questionIndex = 0, tota
       host.append(exit);
     });
   } else if (question.type === 'SINGLE_CHOICE' || question.type === 'MULTIPLE_CHOICE') {
-    const instantFeedbackEnabled = root.dataset.instantFeedback === 'true' || Boolean(question.correct_option_ids?.length);
     const optionLabels = new Map();
     for (const option of question.options) {
       const label = make('label', undefined, 'option');
@@ -570,9 +637,8 @@ function renderQuestion(question, editable, gameEnabled, questionIndex = 0, tota
       optionLabels.set(option.id, label);
     }
 
-    function applyInstantFeedback(selectedIds, animate = false) {
-      if (!instantFeedbackEnabled || !question.correct_option_ids) return false;
-      const correctSet = new Set(question.correct_option_ids);
+    function applyInstantFeedback(selectedIds, correctIds, animate = false) {
+      const correctSet = new Set(correctIds);
       const isCorrect = selectedIds.length > 0 && selectedIds.every(id => correctSet.has(id)) && (question.type === 'SINGLE_CHOICE' ? true : selectedIds.length === correctSet.size);
 
       for (const [optId, optLabel] of optionLabels) {
@@ -592,7 +658,6 @@ function renderQuestion(question, editable, gameEnabled, questionIndex = 0, tota
             if (animate) spawnConfetti(optLabel);
           }
         }
-        if (animate) playCorrectSound();
       } else {
         for (const optId of selectedIds) {
           const optLabel = optionLabels.get(optId);
@@ -615,23 +680,22 @@ function renderQuestion(question, editable, gameEnabled, questionIndex = 0, tota
             corrLabel.append(badge);
           }
         }
-        if (animate) playWrongSound();
       }
       return isCorrect;
     }
 
+    state.renderFeedback = (fb, animate) => {
+      const selectedIds = [...field.querySelectorAll('input:checked')].map(i => i.value);
+      applyInstantFeedback(selectedIds, fb.correct_option_ids || [], animate);
+    };
+
     field.addEventListener('change', () => {
-      changed(state);
-      if (instantFeedbackEnabled) {
-        const checkedInputs = [...field.querySelectorAll('input:checked')];
-        const selectedIds = checkedInputs.map(i => i.value);
-        applyInstantFeedback(selectedIds, true);
+      if (question.type === 'SINGLE_CHOICE' && feedbackOn && editable) {
+        checkAnswer(state);
+      } else {
+        changed(state);
       }
     });
-
-    if (instantFeedbackEnabled && question.selected_options?.length) {
-      applyInstantFeedback(question.selected_options, false);
-    }
   } else if (question.type === 'MATCH_IMAGE') {
     const instruction = make('p', 'Kéo hoặc chạm vào tranh và từ để nối.');
     const board = make('div', undefined, 'match-board');
@@ -696,7 +760,7 @@ function renderQuestion(question, editable, gameEnabled, questionIndex = 0, tota
       }
       autoScrollFrame = requestAnimationFrame(tickAutoScroll);
     };
-    const addLine = (from, to, temporary = false) => {
+    const addLine = (from, to, temporary = false, extraClass = '') => {
       const boardRect = board.getBoundingClientRect();
       const fromRect = from.getBoundingClientRect();
       const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
@@ -711,6 +775,7 @@ function renderQuestion(question, editable, gameEnabled, questionIndex = 0, tota
         line.setAttribute('y2', String(to.y - boardRect.top));
       }
       if (temporary) line.classList.add('match-line-pending');
+      if (extraClass) line.classList.add(extraClass);
       lines.append(line);
     };
     state.drawMatchLines = () => {
@@ -718,7 +783,10 @@ function renderQuestion(question, editable, gameEnabled, questionIndex = 0, tota
       if (!board.getClientRects().length) return;
       for (const [imageId, wordId] of state.matches) {
         const image = nodes.get(`image:${imageId}`), word = nodes.get(`word:${wordId}`);
-        if (image && word) addLine(image, word);
+        if (image && word) {
+          const lineClass = state.correctPairs ? (state.correctPairs.get(imageId) === wordId ? 'match-line-correct' : 'match-line-wrong') : '';
+          addLine(image, word, false, lineClass);
+        }
       }
       if (drag?.moved) addLine(drag.node, {x: drag.x, y: drag.y}, true);
     };
@@ -830,9 +898,31 @@ function renderQuestion(question, editable, gameEnabled, questionIndex = 0, tota
     });
     if (globalThis.ResizeObserver) new ResizeObserver(() => state.drawMatchLines()).observe(board);
     window.addEventListener('resize', state.drawMatchLines);
+    const wordTextById = new Map(question.match_words.map(w => [w.id, w.text]));
+    state.renderFeedback = (fb, animate) => {
+      state.correctPairs = new Map((fb.correct_pairs || []).map(p => [p.image_id, p.word_id]));
+      for (const image of question.match_images) {
+        const node = nodes.get(`image:${image.id}`);
+        if (!node) continue;
+        node.classList.remove('option--instant-correct', 'option--instant-wrong');
+        node.querySelectorAll('.instant-feedback-badge').forEach(b => b.remove());
+        const chosenWordId = state.matches.get(image.id);
+        const correctWordId = state.correctPairs.get(image.id);
+        if (chosenWordId && chosenWordId === correctWordId) {
+          node.classList.add('option--instant-correct');
+          if (animate) spawnConfetti(node);
+        } else {
+          node.classList.add('option--instant-wrong');
+          const correctText = wordTextById.get(correctWordId);
+          if (correctText) {
+            node.append(make('span', `★ ${correctText}`, 'instant-feedback-badge badge--correct-target'));
+          }
+        }
+      }
+      state.drawMatchLines();
+    };
     field.append(instruction, board, matchStatus);
   } else if (question.type === 'STRESS_CHOICE') {
-    const instantFeedbackEnabled = root.dataset.instantFeedback === 'true' || Boolean(question.correct_option_ids?.length);
     const syllableLabels = new Map();
     const block = make('div', undefined, 'stress-target-block');
     const wordLine = make('div', undefined, 'stress-word-line');
@@ -857,9 +947,8 @@ function renderQuestion(question, editable, gameEnabled, questionIndex = 0, tota
     block.append(wordLine);
     field.append(block);
 
-    function applyStressFeedback(selectedId, animate = false) {
-      if (!instantFeedbackEnabled || !question.correct_option_ids?.length || !selectedId) return;
-      const correctId = question.correct_option_ids[0];
+    function applyStressFeedback(selectedId, correctId, animate = false) {
+      if (!correctId || !selectedId) return;
       for (const [sId, sLabel] of syllableLabels) {
         sLabel.classList.remove('option--instant-correct', 'option--instant-wrong', 'option--instant-highlight-target');
       }
@@ -869,7 +958,6 @@ function renderQuestion(question, editable, gameEnabled, questionIndex = 0, tota
           chosenLabel.classList.add('option--instant-correct');
           if (animate) spawnConfetti(chosenLabel);
         }
-        if (animate) playCorrectSound();
       } else {
         if (chosenLabel) {
           chosenLabel.classList.add('option--instant-wrong');
@@ -879,21 +967,19 @@ function renderQuestion(question, editable, gameEnabled, questionIndex = 0, tota
         if (correctLabel) {
           correctLabel.classList.add('option--instant-highlight-target');
         }
-        if (animate) playWrongSound();
       }
     }
+
+    state.renderFeedback = (fb, animate) => {
+      const checked = field.querySelector('input:checked');
+      const correctId = (fb.correct_option_ids || [])[0];
+      if (checked && correctId) applyStressFeedback(checked.value, correctId, animate);
+    };
 
     field.addEventListener('change', () => {
-      changed(state);
-      if (instantFeedbackEnabled) {
-        const checked = field.querySelector('input:checked');
-        if (checked) applyStressFeedback(checked.value, true);
-      }
+      if (feedbackOn && editable) checkAnswer(state);
+      else changed(state);
     });
-
-    if (instantFeedbackEnabled && question.selected_options?.length) {
-      applyStressFeedback(question.selected_options[0], false);
-    }
   } else if (question.type === 'WORD_ORDER') {
     const instruction = make('p', 'Kéo hoặc chạm vào các từ để xếp câu.');
     const answer = make('div', undefined, 'word-answer');
@@ -984,6 +1070,15 @@ function renderQuestion(question, editable, gameEnabled, questionIndex = 0, tota
         dragged = null;
       });
     }
+    state.renderFeedback = (fb, animate) => {
+      answer.classList.remove('word-answer--correct', 'word-answer--wrong');
+      answer.classList.add(fb.correct ? 'word-answer--correct' : 'word-answer--wrong');
+      if (fb.correct) {
+        if (animate) spawnConfetti(answer);
+      } else {
+        addAnswerKey(state, fb.correct_answer);
+      }
+    };
     field.append(instruction, make('span', 'Câu của em', 'word-label'), answer, make('span', 'Các từ để chọn', 'word-label'), bank);
   } else if (question.type === 'SENTENCE_TRANSFORM') {
     const id = `answer-${question.question_id}`;
@@ -999,6 +1094,15 @@ function renderQuestion(question, editable, gameEnabled, questionIndex = 0, tota
     input.style.padding = '10px 14px';
     input.style.width = '100%';
     input.addEventListener('input', () => changed(state));
+    state.renderFeedback = (fb, animate) => {
+      input.classList.remove('input--instant-correct', 'input--instant-wrong');
+      input.classList.add(fb.correct ? 'input--instant-correct' : 'input--instant-wrong');
+      if (fb.correct) {
+        if (animate) spawnConfetti(input);
+      } else {
+        addAnswerKey(state, fb.correct_answer);
+      }
+    };
     field.append(instruction, label, input);
     state.input = input;
   } else if (question.type === 'WORD_FORM') {
@@ -1016,6 +1120,15 @@ function renderQuestion(question, editable, gameEnabled, questionIndex = 0, tota
     input.style.padding = '10px 14px';
     input.style.width = '100%';
     input.addEventListener('input', () => changed(state));
+    state.renderFeedback = (fb, animate) => {
+      input.classList.remove('input--instant-correct', 'input--instant-wrong');
+      input.classList.add(fb.correct ? 'input--instant-correct' : 'input--instant-wrong');
+      if (fb.correct) {
+        if (animate) spawnConfetti(input);
+      } else {
+        addAnswerKey(state, fb.correct_answer);
+      }
+    };
     field.append(instruction, label, input);
     state.input = input;
   } else if (question.type === 'TEXT') {
@@ -1032,9 +1145,17 @@ function renderQuestion(question, editable, gameEnabled, questionIndex = 0, tota
   } else {
     field.append(make('p', 'Chưa hỗ trợ ghi âm. Em hãy liên hệ giáo viên.'));
   }
+  if (feedbackOn && editable && !gameQuestion && CHECKABLE.has(question.type) && !CHECK_ON_CHANGE.has(question.type)) {
+    const checkBtn = make('button', 'Kiểm tra đáp án', 'button secondary instant-check-btn');
+    checkBtn.type = 'button';
+    checkBtn.addEventListener('click', () => checkAnswer(state));
+    state.checkButton = checkBtn;
+    field.append(checkBtn);
+  }
   panel.append(field, state.issue);
   states.set(state.id, state);
   if (state.type !== 'AUDIO') writeInput(state, question);
+  if (question.feedback) showFeedback(state, question.feedback, false);
   return panel;
 }
 
@@ -1056,6 +1177,7 @@ window.addEventListener('beforeunload', event => {
 try {
   if (!attemptId) throw new Error('Không tìm thấy lượt làm bài. Em hãy quay lại danh sách bài tập.');
   const attempt = await fetchAttempt();
+  feedbackOn = attempt.instant_feedback === true;
   const editable = attempt.status === 'IN_PROGRESS';
   practiceEditable = editable;
   if (editable) {
@@ -1097,7 +1219,7 @@ try {
 
 
 function lockAnswers(locked) {
-  container.querySelectorAll('fieldset').forEach(field => { field.disabled = locked; });
+  container.querySelectorAll('fieldset').forEach(field => { field.disabled = locked || field.dataset.checked === 'true'; });
 }
 
 function isBlank(state) {

@@ -10,6 +10,7 @@ urlpatterns = [
     path("courses/<uuid:course_id>/", owner_course_views.course_detail, name="owner_course_detail"),
     path("exams/", owner_teaching_views.exams, name="owner_exams"),
     path("exams/import/", owner_teaching_views.exam_import, name="owner_exam_import"),
+    path("exams/merge/", owner_teaching_views.exam_merge, name="owner_exam_merge"),
     path("exams/<uuid:exam_id>/versions/<uuid:version_id>/", owner_teaching_views.version_editor, name="owner_version_editor"),
     path("exams/<uuid:exam_id>/versions/<uuid:version_id>/preview/", owner_teaching_views.version_preview, name="owner_version_preview"),
     path("assignments/", owner_teaching_views.assignments, name="owner_assignments"),

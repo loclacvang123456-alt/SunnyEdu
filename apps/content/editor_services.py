@@ -96,6 +96,44 @@ def create_draft_version(owner, exam_id):
     return version
 
 
+def _copy_question(q, target_version, position, passage=None):
+    new_q = Question.objects.create(
+        version=target_version,
+        position=position,
+        type=q.type,
+        skill=q.skill,
+        difficulty=q.difficulty,
+        prompt=q.prompt,
+        max_points=q.max_points,
+        passage=passage,
+        explanation=q.explanation,
+        image_url=q.image_url,
+        pirate_game=q.pirate_game,
+    )
+    opt_map = {}
+    for opt in q.options.all():
+        opt_map[opt.id] = QuestionOption.objects.create(question=new_q, key=opt.key, position=opt.position, content=opt.content)
+    for ak in q.answer_keys.all():
+        AnswerKeyOption.objects.create(question=new_q, option=opt_map[ak.option_id])
+    for image in q.match_images.select_related("answer_key__word").all():
+        new_image = MatchImage.objects.create(question=new_q, image_asset=image.image_asset, position=image.position)
+        word = image.answer_key.word
+        new_word = MatchWord.objects.create(question=new_q, text=word.text, position=word.position)
+        MatchKey.objects.create(image=new_image, word=new_word)
+    for crit in q.criteria.all():
+        RubricCriterion.objects.create(
+            question=new_q,
+            key=crit.key,
+            position=crit.position,
+            label=crit.label,
+            level_descriptions=crit.level_descriptions,
+        )
+    for qt in q.question_tags.all():
+        if not qt.tag.archived_at:
+            QuestionTag.objects.create(question=new_q, tag=qt.tag)
+    return new_q
+
+
 @transaction.atomic
 def clone_version(owner, version_id):
     """Clone any ExamVersion into a new DRAFT version copying passages, questions, options, keys, rubrics, and tags."""
@@ -115,41 +153,63 @@ def clone_version(owner, version_id):
         )
 
     for q in source.questions.prefetch_related("options", "answer_keys", "criteria", "question_tags__tag").order_by("position"):
-        new_q = Question.objects.create(
-            version=target,
-            position=q.position,
-            type=q.type,
-            skill=q.skill,
-            difficulty=q.difficulty,
-            prompt=q.prompt,
-            max_points=q.max_points,
-            passage=passage_map.get(q.passage_id),
-            explanation=q.explanation,
-            pirate_game=q.pirate_game,
-        )
-        opt_map = {}
-        for opt in q.options.all():
-            opt_map[opt.id] = QuestionOption.objects.create(question=new_q, key=opt.key, position=opt.position, content=opt.content)
-        for ak in q.answer_keys.all():
-            AnswerKeyOption.objects.create(question=new_q, option=opt_map[ak.option_id])
-        for image in q.match_images.select_related("answer_key__word").all():
-            new_image = MatchImage.objects.create(question=new_q, image_asset=image.image_asset, position=image.position)
-            word = image.answer_key.word
-            new_word = MatchWord.objects.create(question=new_q, text=word.text, position=word.position)
-            MatchKey.objects.create(image=new_image, word=new_word)
-        for crit in q.criteria.all():
-            RubricCriterion.objects.create(
-                question=new_q,
-                key=crit.key,
-                position=crit.position,
-                label=crit.label,
-                level_descriptions=crit.level_descriptions,
-            )
-        for qt in q.question_tags.all():
-            if not qt.tag.archived_at:
-                QuestionTag.objects.create(question=new_q, tag=qt.tag)
+        _copy_question(q, target, q.position, passage_map.get(q.passage_id))
 
     AuditEvent.objects.create(actor=owner, action="version.clone", target_type="exam_version", target_id=target.id, metadata={"source_version_id": str(source.id)})
+    return target
+
+
+@transaction.atomic
+def merge_questions_into_new_exam(owner, title, question_ids):
+    """Create a new DRAFT exam version by copying selected questions from one or more of owner's exams."""
+    clean_title = (title or "").strip()
+    if not 1 <= len(clean_title) <= 200:
+        raise ValidationError("Tên đề phải có từ 1 đến 200 ký tự.")
+    try:
+        parsed_ids = list(dict.fromkeys(uuid.UUID(str(qid)) for qid in (question_ids or [])))
+    except (ValueError, TypeError) as exc:
+        raise ValidationError("Danh sách câu hỏi không hợp lệ.") from exc
+    if not 1 <= len(parsed_ids) <= 100:
+        raise ValidationError("Cần chọn từ 1 đến 100 câu hỏi để gộp đề.")
+
+    found = {
+        q.id: q
+        for q in Question.objects.filter(pk__in=parsed_ids, version__exam__created_by=owner)
+        .select_related("passage")
+        .prefetch_related("options", "answer_keys", "criteria", "question_tags__tag", "match_images")
+    }
+    if len(found) != len(parsed_ids):
+        raise ValidationError("Có câu hỏi không tồn tại hoặc không thuộc quyền sở hữu của bạn.")
+
+    exam = Exam.objects.create(title=clean_title, created_by=owner)
+    target = ExamVersion.objects.create(exam=exam, number=1)
+
+    passage_map = {}
+    passage_no = 0
+    for pos, qid in enumerate(parsed_ids, start=1):
+        q = found[qid]
+        new_passage = None
+        if q.passage_id:
+            if q.passage_id not in passage_map:
+                passage_no += 1
+                p = q.passage
+                passage_map[q.passage_id] = Passage.objects.create(
+                    version=target,
+                    ref=f"P{passage_no}",
+                    text_body=p.text_body,
+                    audio_asset=p.audio_asset,
+                    transcript=p.transcript,
+                )
+            new_passage = passage_map[q.passage_id]
+        _copy_question(q, target, pos, new_passage)
+
+    AuditEvent.objects.create(
+        actor=owner,
+        action="exam.merge",
+        target_type="exam_version",
+        target_id=target.id,
+        metadata={"question_count": len(parsed_ids)},
+    )
     return target
 
 

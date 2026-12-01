@@ -29,7 +29,7 @@ from apps.assignments.owner_services import (
     update_draft_assignment,
 )
 from apps.classes.models import EnglishClass, EnglishMembership, SchoolMembership
-from apps.content.editor_services import archive_exam, clone_version, create_draft_version, update_exam_title
+from apps.content.editor_services import archive_exam, clone_version, create_draft_version, merge_questions_into_new_exam, update_exam_title
 from apps.content.models import Asset, Course, CourseExercise, Exam, ExamVersion, Question, Tag
 from apps.content.services import LEVELS, RUBRICS, publish_version
 from apps.reporting.models import RankingAssignment, RankingPeriod
@@ -102,8 +102,12 @@ def _quick_assign(request):
     now = timezone.now()
     if not due_at or due_at <= now:
         raise ValidationError("Hạn nộp phải sau thời điểm hiện tại.")
-    game = request.POST.get("game_feedback_enabled") == "on"
+    mode = request.POST.get("mode", "PRACTICE")
+    if mode not in ("PRACTICE", "EXAM"):
+        raise ValidationError("Chế độ bài phải là luyện tập hoặc kiểm tra.")
+    game = mode == "PRACTICE" and request.POST.get("game_feedback_enabled") == "on"
     instant_feedback = request.POST.get("instant_feedback") == "on"
+    max_attempts = request.POST.get("max_attempts", "1")
     if game and not any(version.has_game_questions for version in versions):
         raise ValidationError("Các bài đã chọn không có câu hỏi phù hợp với bắn thuyền.")
     try:
@@ -122,8 +126,8 @@ def _quick_assign(request):
         raise ValidationError("Các lớp đã chọn chưa có học sinh đang hoạt động.")
     with transaction.atomic():
         for version in versions:
-            assignment = create_draft_assignment(request.user, version.id, version.exam.title, list(class_ids), now, due_at, request.POST.get("late_policy", "BLOCK"), game_feedback_enabled=game and version.has_game_questions, allow_individuals=bool(student_ids), instant_feedback=instant_feedback)
-            assign_targets_with_schedule(request.user, [assignment.id], list(class_ids), list(student_ids), due_at)
+            assignment = create_draft_assignment(request.user, version.id, version.exam.title, list(class_ids), now, due_at, request.POST.get("late_policy", "BLOCK"), mode=mode, game_feedback_enabled=game and version.has_game_questions, allow_individuals=bool(student_ids), instant_feedback=instant_feedback)
+            assign_targets_with_schedule(request.user, [assignment.id], list(class_ids), list(student_ids), due_at, max_attempts=max_attempts, mode=mode, instant_feedback=instant_feedback)
     messages.success(request, f"Đã giao {len(versions)} bài tập.")
     return redirect("owner_assignments")
 
@@ -242,6 +246,65 @@ def exams(request):
 def exam_import(request):
     existing_exams = Exam.objects.filter(created_by=request.user, archived_at__isnull=True).order_by("title")
     return render(request, "owner/exam_import.html", owner_context("exams", existing_exams=existing_exams))
+
+
+@never_cache
+@owner_ui_required
+def exam_merge(request):
+    import uuid
+    versions = list(
+        ExamVersion.objects.filter(exam__created_by=request.user, exam__archived_at__isnull=True)
+        .exclude(status=ExamVersion.Status.ARCHIVED)
+        .select_related("exam")
+        .annotate(question_count=Count("questions"))
+        .filter(question_count__gt=0)
+        .order_by("exam__title", "-number")
+    )
+    by_id = {str(v.id): v for v in versions}
+
+    def pick_version(raw):
+        try:
+            return by_id.get(str(uuid.UUID(raw))) if raw else None
+        except (ValueError, TypeError):
+            return None
+
+    src = request.POST if request.method == "POST" else request.GET
+    ver_a = pick_version(src.get("a"))
+    ver_b = pick_version(src.get("b"))
+
+    if request.method == "POST":
+        try:
+            merged = merge_questions_into_new_exam(request.user, request.POST.get("title"), request.POST.getlist("question_ids"))
+            messages.success(request, f"Đã tạo đề gộp {merged.exam.title} với {merged.questions.count()} câu hỏi.")
+            return redirect("owner_version_editor", exam_id=merged.exam_id, version_id=merged.id)
+        except ValidationError as exc:
+            messages.error(request, "; ".join(exc.messages))
+
+    sides = []
+    for key, label, ver in (("a", "Đề 1", ver_a), ("b", "Đề 2", ver_b)):
+        qs = list(ver.questions.order_by("position")) if ver else []
+        sides.append({"key": key, "label": label, "version": ver, "questions": qs})
+
+    default_title = ""
+    if ver_a and ver_b:
+        default_title = f"Gộp: {ver_a.exam.title} + {ver_b.exam.title}"[:200]
+    elif ver_a:
+        default_title = f"Gộp: {ver_a.exam.title}"[:200]
+    elif ver_b:
+        default_title = f"Gộp: {ver_b.exam.title}"[:200]
+
+    return render(
+        request,
+        "owner/exam_merge.html",
+        owner_context(
+            "exams",
+            versions=versions,
+            ver_a=ver_a,
+            ver_b=ver_b,
+            sides=sides,
+            default_title=request.POST.get("title") or default_title,
+        ),
+    )
 
 
 @never_cache
@@ -415,6 +478,7 @@ def assignment_new(request):
                 class_ids.update(str(cid) for cid in EnglishClass.objects.filter(courses__in=courses, archived_at__isnull=True).values_list("id", flat=True))
             if not class_ids and not student_ids:
                 raise ValidationError("Cần chọn ít nhất một lớp tiếng Anh, khóa học hoặc học sinh.")
+            mode = request.POST.get("mode", "PRACTICE")
             a = create_draft_assignment(
                 request.user,
                 request.POST.get("version_id"),
@@ -424,13 +488,13 @@ def assignment_new(request):
                 due_at,
                 late_policy,
                 late_until,
-                mode=request.POST.get("mode", "PRACTICE"),
-                game_feedback_enabled=request.POST.get("game_feedback_enabled") == "on",
+                mode=mode,
+                game_feedback_enabled=mode == "PRACTICE" and request.POST.get("game_feedback_enabled") == "on",
                 allow_individuals=bool(student_ids),
                 instant_feedback=instant_feedback,
             )
             if student_ids or class_ids:
-                assign_targets_with_schedule(request.user, [a.id], list(class_ids), list(student_ids), due_at, mode=request.POST.get("mode", "PRACTICE"))
+                assign_targets_with_schedule(request.user, [a.id], list(class_ids), list(student_ids), due_at, max_attempts=request.POST.get("max_attempts", "1"), mode=mode, instant_feedback=instant_feedback)
             messages.success(request, f"Đã tạo bài giao nháp {a.title} ({a.code}).")
             return redirect("owner_assignment_detail", assignment_id=a.id)
         except ValidationError as exc:
@@ -609,6 +673,7 @@ def assignment_detail(request, assignment_id):
                     due_at,
                     max_attempts=max_attempts,
                     mode=mode,
+                    instant_feedback=request.POST.get("instant_feedback") == "on",
                 )
                 messages.success(request, "Đã giao bài theo thời hạn và số lần làm đã thiết lập.")
             elif action == "publish":

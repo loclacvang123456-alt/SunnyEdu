@@ -1,0 +1,159 @@
+{% extends "owner/base.html" %}
+{% block title %}Gộp đề bài — Sunny Edu{% endblock %}
+{% block content %}
+<div class="breadcrumb"><a href="{% url 'owner_exams' %}">Kho đề bài</a><span>/</span><span>Gộp đề</span></div>
+<div class="page-heading">
+  <div>
+    <h1>Gộp đề bài</h1>
+    <p>Chọn 2 đề, nhập số câu muốn lấy ngẫu nhiên hoặc tick thủ công từng câu trong danh sách.</p>
+  </div>
+</div>
+
+<form method="get" id="merge-pick-form" class="panel" style="margin-bottom:20px;">
+  <div class="owner-grid-2">
+    <div class="field-group" style="margin:0;">
+      <label for="merge-select-a">Đề 1</label>
+      <select id="merge-select-a" name="a">
+        <option value="">-- Chọn đề 1 --</option>
+        {% for v in versions %}
+          <option value="{{ v.id }}" {% if ver_a and ver_a.id == v.id %}selected{% endif %}>{{ v.exam.title }} · v{{ v.number }} ({{ v.question_count }} câu)</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="field-group" style="margin:0;">
+      <label for="merge-select-b">Đề 2</label>
+      <select id="merge-select-b" name="b">
+        <option value="">-- Chọn đề 2 --</option>
+        {% for v in versions %}
+          <option value="{{ v.id }}" {% if ver_b and ver_b.id == v.id %}selected{% endif %}>{{ v.exam.title }} · v{{ v.number }} ({{ v.question_count }} câu)</option>
+        {% endfor %}
+      </select>
+    </div>
+  </div>
+  <div style="margin-top:12px;">
+    <button type="submit" class="button secondary">Xem câu hỏi</button>
+  </div>
+</form>
+
+{% if ver_a or ver_b %}
+<form method="post" id="merge-submit-form" class="panel">
+  {% csrf_token %}
+  {% if ver_a %}<input type="hidden" name="a" value="{{ ver_a.id }}">{% endif %}
+  {% if ver_b %}<input type="hidden" name="b" value="{{ ver_b.id }}">{% endif %}
+
+  <div class="field-group">
+    <label for="merge-title">Tên đề mới</label>
+    <input id="merge-title" name="title" required maxlength="200" value="{{ default_title }}" placeholder="Nhập tên đề gộp...">
+  </div>
+
+  <div class="owner-grid-2">
+    {% for side in sides %}
+    <div class="merge-side" data-merge-side="{{ side.key }}">
+      <h3 style="margin-bottom:10px;">{{ side.label }}{% if side.version %}: {{ side.version.exam.title }} (v{{ side.version.number }}){% endif %}</h3>
+      {% if side.questions %}
+      <div class="inline-form" style="margin-bottom:10px;">
+        <label for="merge-count-{{ side.key }}" style="margin:0;">Số câu:</label>
+        <input id="merge-count-{{ side.key }}" type="number" min="0" max="{{ side.questions|length }}" value="{{ side.questions|length }}" style="width:84px;" data-merge-count>
+        <button type="button" class="button secondary" data-merge-random>Chọn ngẫu nhiên</button>
+        <button type="button" class="button secondary" data-merge-clear>Bỏ chọn</button>
+        <span class="muted" data-merge-counter>Đã chọn 0 / {{ side.questions|length }}</span>
+      </div>
+      <div class="table-wrap" style="max-height:420px;overflow-y:auto;">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th style="width:40px;"></th>
+              <th style="width:72px;">Câu</th>
+              <th style="width:130px;">Dạng</th>
+              <th>Nội dung</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for q in side.questions %}
+            <tr>
+              <td><input type="checkbox" name="question_ids" value="{{ q.id }}" data-merge-check></td>
+              <td>Câu {{ q.position }}</td>
+              <td><span class="pill">{{ q.type }}</span></td>
+              <td>{{ q.prompt|truncatechars:90 }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p class="muted">Chưa chọn đề.</p>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </div>
+
+  <div class="wizard-actions" style="margin-top:20px;display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+    <strong id="merge-total">Tổng đã chọn: 0 câu</strong>
+    <button type="submit" class="button primary" id="merge-submit-btn">Tạo đề gộp</button>
+    <a class="button secondary" href="{% url 'owner_exams' %}">Quay lại</a>
+  </div>
+</form>
+{% endif %}
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+  const pickForm = document.getElementById('merge-pick-form');
+  ['merge-select-a', 'merge-select-b'].forEach(id => {
+    const sel = document.getElementById(id);
+    if (sel && pickForm) sel.addEventListener('change', () => pickForm.submit());
+  });
+
+  const submitForm = document.getElementById('merge-submit-form');
+  if (!submitForm) return;
+  const totalEl = document.getElementById('merge-total');
+
+  function updateCounts() {
+    let total = 0;
+    submitForm.querySelectorAll('[data-merge-side]').forEach(side => {
+      const checks = [...side.querySelectorAll('[data-merge-check]')];
+      const selected = checks.filter(c => c.checked).length;
+      total += selected;
+      const counter = side.querySelector('[data-merge-counter]');
+      if (counter) counter.textContent = `Đã chọn ${selected} / ${checks.length}`;
+    });
+    if (totalEl) totalEl.textContent = `Tổng đã chọn: ${total} câu`;
+    return total;
+  }
+
+  submitForm.querySelectorAll('[data-merge-side]').forEach(side => {
+    const countInput = side.querySelector('[data-merge-count]');
+    const randomBtn = side.querySelector('[data-merge-random]');
+    const clearBtn = side.querySelector('[data-merge-clear]');
+    const checks = [...side.querySelectorAll('[data-merge-check]')];
+
+    randomBtn?.addEventListener('click', () => {
+      const n = Math.max(0, Math.min(checks.length, parseInt(countInput?.value || '0', 10) || 0));
+      checks.forEach(c => { c.checked = false; });
+      const pool = checks.slice();
+      for (let i = pool.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [pool[i], pool[j]] = [pool[j], pool[i]];
+      }
+      for (let i = 0; i < n; i++) pool[i].checked = true;
+      updateCounts();
+    });
+
+    clearBtn?.addEventListener('click', () => {
+      checks.forEach(c => { c.checked = false; });
+      updateCounts();
+    });
+
+    checks.forEach(c => c.addEventListener('change', updateCounts));
+  });
+
+  submitForm.addEventListener('submit', e => {
+    if (updateCounts() === 0) {
+      e.preventDefault();
+      alert('Vui lòng chọn ít nhất 1 câu hỏi để gộp đề.');
+    }
+  });
+
+  updateCounts();
+});
+</script>
+{% endblock %}

@@ -384,6 +384,40 @@ body.exercise-practice-page .practice-heading .pill[data-state="pending"] {
   box-shadow: 0 0 8px rgba(21, 128, 61, 0.4);
 }
 
+.instant-check-btn {
+  margin-top: 12px;
+}
+
+.instant-answer-key {
+  margin-top: 10px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 2px solid #16a34a;
+  background: #dcfce7;
+  color: #14532d;
+  font-weight: 700;
+}
+
+.input--instant-correct,
+.word-answer--correct {
+  border-color: #16a34a !important;
+  background: #f0fdf4 !important;
+  box-shadow: 0 0 0 2px rgba(22, 163, 74, 0.25) !important;
+  color: #14532d !important;
+}
+
+.input--instant-wrong,
+.word-answer--wrong {
+  border-color: #dc2626 !important;
+  background: #fef2f2 !important;
+  box-shadow: 0 0 0 2px rgba(220, 38, 38, 0.25) !important;
+  color: #7f1d1d !important;
+  animation: sunny-shake 0.4s ease-in-out;
+}
+
+.match-line-correct { stroke: #16a34a !important; }
+.match-line-wrong { stroke: #dc2626 !important; }
+
 @keyframes sunny-shake {
   0%, 100% { transform: translateX(0); }
   20%, 60% { transform: translateX(-6px); }
