@@ -90,7 +90,8 @@ def course_detail(request, course_id):
                     due_at,
                     max_attempts=max_attempts,
                     mode=mode,
-                    instant_feedback=request.POST.get('instant_feedback') == 'on',
+                    instant_feedback=True,
+                    time_limit_minutes=(request.POST.get('time_limit_minutes') or '60').strip() or '60',
                 )
                 messages.success(request, f'Đã giao {len(assigned)} bài tập theo thời hạn và số lần làm đã chọn.')
             elif action == 'create_tag':

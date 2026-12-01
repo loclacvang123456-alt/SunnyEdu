@@ -436,7 +436,7 @@ def student_assignment_result(request, assignment_id):
 
     from django.core.exceptions import PermissionDenied
     from apps.assignments.models import AssignmentRecipient
-    from apps.assignments.services import check_window, course_access_allowed, question_order_key
+    from apps.assignments.services import check_window, course_access_allowed, order_attempt_questions
     from apps.assignments.sentence_transform_service import grade_sentence_transform, grade_word_form
 
     recipient = get_object_or_404(
@@ -455,12 +455,13 @@ def student_assignment_result(request, assignment_id):
 
     assignment = recipient.assignment
     version = assignment.version
-    show_answer_details = assignment.mode != 'EXAM' or bool(assignment.answers_released_at) or assignment.instant_feedback
-    questions = sorted(
-        version.questions.prefetch_related(
+    show_answer_details = True
+    questions = order_attempt_questions(
+        attempt.id,
+        list(version.questions.prefetch_related(
             'options', 'answer_keys', 'match_images__answer_key', 'match_images__image_asset'
-        ),
-        key=lambda q: question_order_key(attempt.id, q.id),
+        )),
+        lambda q: q,
     )
     responses = {
         r.question_id: r

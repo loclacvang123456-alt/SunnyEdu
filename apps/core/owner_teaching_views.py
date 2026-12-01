@@ -118,9 +118,10 @@ def _quick_assign(request):
     mode = request.POST.get("mode", "PRACTICE")
     if mode not in ("PRACTICE", "EXAM"):
         raise ValidationError("Chế độ bài phải là luyện tập hoặc kiểm tra.")
-    game = mode == "PRACTICE" and request.POST.get("game_feedback_enabled") == "on"
-    instant_feedback = request.POST.get("instant_feedback") == "on"
+    game = False
+    instant_feedback = True
     max_attempts = request.POST.get("max_attempts", "1")
+    time_limit_minutes = (request.POST.get("time_limit_minutes") or "60").strip() or "60"
     merge_assign = request.POST.get("merge_assign") == "1"
     if game and not any(version.has_game_questions for version in ordered_versions):
         raise ValidationError("Các bài đã chọn không có câu hỏi phù hợp với bắn thuyền.")
@@ -200,7 +201,8 @@ def _quick_assign(request):
                 mode=mode,
                 game_feedback_enabled=game and has_game,
                 allow_individuals=bool(student_ids),
-                instant_feedback=instant_feedback,
+                instant_feedback=True,
+                time_limit_minutes=time_limit_minutes,
             )
             assign_targets_with_schedule(
                 request.user,
@@ -210,7 +212,8 @@ def _quick_assign(request):
                 due_at,
                 max_attempts=max_attempts,
                 mode=mode,
-                instant_feedback=instant_feedback,
+                instant_feedback=True,
+                time_limit_minutes=time_limit_minutes,
             )
         msg = f"Đã gộp và giao đề {merged_version.exam.title} ({len(selected_q_ids)} câu)."
         if request.headers.get("X-Requested-With") == "XMLHttpRequest":
@@ -220,8 +223,8 @@ def _quick_assign(request):
 
     with transaction.atomic():
         for version in ordered_versions:
-            assignment = create_draft_assignment(request.user, version.id, version.exam.title, list(class_ids), now, due_at, request.POST.get("late_policy", "BLOCK"), mode=mode, game_feedback_enabled=game and version.has_game_questions, allow_individuals=bool(student_ids), instant_feedback=instant_feedback)
-            assign_targets_with_schedule(request.user, [assignment.id], list(class_ids), list(student_ids), due_at, max_attempts=max_attempts, mode=mode, instant_feedback=instant_feedback)
+            assignment = create_draft_assignment(request.user, version.id, version.exam.title, list(class_ids), now, due_at, request.POST.get("late_policy", "BLOCK"), mode=mode, game_feedback_enabled=False, allow_individuals=bool(student_ids), instant_feedback=True, time_limit_minutes=time_limit_minutes)
+            assign_targets_with_schedule(request.user, [assignment.id], list(class_ids), list(student_ids), due_at, max_attempts=max_attempts, mode=mode, instant_feedback=True, time_limit_minutes=time_limit_minutes)
     msg = f"Đã giao {len(ordered_versions)} bài tập."
     if request.headers.get("X-Requested-With") == "XMLHttpRequest":
         return JsonResponse({"ok": True, "message": msg, "redirect_url": reverse("owner_assignments")})
@@ -582,6 +585,7 @@ def assignment_new(request):
             if not class_ids and not student_ids:
                 raise ValidationError("Cần chọn ít nhất một lớp tiếng Anh, khóa học hoặc học sinh.")
             mode = request.POST.get("mode", "PRACTICE")
+            time_limit_minutes = (request.POST.get("time_limit_minutes") or "60").strip() or "60"
             a = create_draft_assignment(
                 request.user,
                 request.POST.get("version_id"),
@@ -592,12 +596,13 @@ def assignment_new(request):
                 late_policy,
                 late_until,
                 mode=mode,
-                game_feedback_enabled=mode == "PRACTICE" and request.POST.get("game_feedback_enabled") == "on",
+                game_feedback_enabled=False,
                 allow_individuals=bool(student_ids),
-                instant_feedback=instant_feedback,
+                instant_feedback=True,
+                time_limit_minutes=time_limit_minutes,
             )
             if student_ids or class_ids:
-                assign_targets_with_schedule(request.user, [a.id], list(class_ids), list(student_ids), due_at, max_attempts=request.POST.get("max_attempts", "1"), mode=mode, instant_feedback=instant_feedback)
+                assign_targets_with_schedule(request.user, [a.id], list(class_ids), list(student_ids), due_at, max_attempts=request.POST.get("max_attempts", "1"), mode=mode, instant_feedback=True, time_limit_minutes=time_limit_minutes)
             messages.success(request, f"Đã tạo bài giao nháp {a.title} ({a.code}).")
             return redirect("owner_assignment_detail", assignment_id=a.id)
         except ValidationError as exc:
@@ -778,7 +783,8 @@ def assignment_detail(request, assignment_id):
                     due_at,
                     max_attempts=max_attempts,
                     mode=mode,
-                    instant_feedback=request.POST.get("instant_feedback") == "on",
+                    instant_feedback=True,
+                    time_limit_minutes=(request.POST.get("time_limit_minutes") or "60").strip() or "60",
                 )
                 messages.success(request, "Đã giao bài theo thời hạn và số lần làm đã thiết lập.")
             elif action == "publish":

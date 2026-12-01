@@ -116,16 +116,53 @@ class InstantCheckAndModesTests(TestCase):
         self.assertTrue(fb["correct"])
         self.assertEqual(fb["correct_option_ids"], [str(self.opt_a.id)])
 
-    def test_exam_without_instant_feedback_forbids_check(self):
-        _, recipient = self._make_published_assignment(mode="EXAM", instant_feedback=False)
-        attempt, _ = start_attempt(recipient.id, self.student)
+    def test_instant_feedback_always_enabled_for_exam_and_practice(self):
+        a_exam, rec_exam = self._make_published_assignment(mode="EXAM", instant_feedback=False)
+        self.assertTrue(a_exam.shows_instant_feedback)
+        attempt, _ = start_attempt(rec_exam.id, self.student)
 
         res = self.client.post(
             f"/api/v1/attempts/{attempt.id}/responses/{self.q_choice.id}/check/",
             data=json.dumps({"expected_revision": 0, "option_ids": [str(self.opt_a.id)]}),
             content_type="application/json",
         )
-        self.assertEqual(res.status_code, 403)
+        self.assertEqual(res.status_code, 200)
+        self.assertTrue(res.json()["data"]["feedback"]["correct"])
+
+    def test_time_limit_default_and_question_type_clustering_with_game_themes(self):
+        # Add extra SINGLE_CHOICE and WORD_FORM interleaved by position
+        q3 = Question.objects.create(
+            version=self.version, position=3, type=Question.Type.SINGLE_CHOICE,
+            skill=Question.Skill.READING, difficulty=Question.Difficulty.STANDARD,
+            prompt="Pick C", max_points="1.00",
+        )
+        o3a = QuestionOption.objects.create(question=q3, key="A", position=1, content="Cat")
+        QuestionOption.objects.create(question=q3, key="B", position=2, content="Dog")
+        AnswerKeyOption.objects.create(question=q3, option=o3a)
+
+        q4 = Question.objects.create(
+            version=self.version, position=4, type=Question.Type.WORD_FORM,
+            skill=Question.Skill.WRITING, difficulty=Question.Difficulty.STANDARD,
+            prompt="He ___ (RUN).", max_points="1.00",
+        )
+        QuestionOption.objects.create(question=q4, key="A", position=1, content="runs")
+
+        a, recipient = self._make_published_assignment(mode="EXAM")
+        self.assertEqual(a.time_limit_minutes, 60)
+        attempt, _ = start_attempt(recipient.id, self.student)
+
+        detail = self.client.get(f"/api/v1/attempts/{attempt.id}/").json()["data"]
+        self.assertEqual(detail["time_limit_minutes"], 60)
+        self.assertIn("expires_at", detail)
+        self.assertIn("server_now", detail)
+
+        types = [q["type"] for q in detail["questions"]]
+        # SINGLE_CHOICE grouped together first, followed by WORD_FORM grouped together
+        self.assertEqual(types, ["SINGLE_CHOICE", "SINGLE_CHOICE", "WORD_FORM", "WORD_FORM"])
+        for q in detail["questions"][:2]:
+            self.assertIn(q["game_theme"], ("hurdle", "pirate", "archery", "rocket"))
+        for q in detail["questions"][2:]:
+            self.assertIsNone(q["game_theme"])
 
     def test_practice_unlimited_attempts_and_exam_limited_attempts(self):
         _, practice_recipient = self._make_published_assignment(mode="PRACTICE", instant_feedback=False)

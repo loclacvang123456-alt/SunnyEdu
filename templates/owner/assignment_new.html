@@ -27,16 +27,12 @@
           <p class="hint">Không đổi được sau khi giao.</p>
         </div>
         <div class="field-group">
-          <label class="check-row"><input type="checkbox" role="switch" name="instant_feedback" id="a-instant-feedback" checked> <span>Hiện đáp án đúng/sai ngay sau mỗi câu</span></label>
-          <p class="hint">Áp dụng cho mọi dạng bài (trắc nghiệm, trọng âm, sắp xếp từ, nối tranh, viết lại câu, điền từ). Chế độ Luyện tập mặc định luôn bật; chế độ Kiểm tra bật/tắt tùy chọn.</p>
+          <label for="a-time-limit">Thời gian làm bài (phút)</label>
+          <input id="a-time-limit" name="time_limit_minutes" type="number" min="1" max="300" value="60" placeholder="60">
+          <p class="hint">Để trống mặc định 60 phút. Hết giờ hệ thống tự nộp bài. Mặc định luôn hiện đáp án đúng/sai ngay sau mỗi câu và tự động xoay vòng 4 mini-game cho câu trắc nghiệm.</p>
         </div>
         <div data-mode-only="PRACTICE">
           <p class="hint" style="margin-bottom:12px;">Học sinh làm lại không giới hạn cho đến khi đóng bài.</p>
-          <div class="field-group">
-            <label class="check-row"><input type="checkbox" role="switch" name="game_feedback_enabled" {% if missing_pirate_assets %}disabled{% endif %}> <span>Chế độ game bắn thuyền</span></label>
-            <p class="hint">Chỉ là giao diện trò chơi bắn thuyền cho câu trắc nghiệm một đáp án phù hợp, không tính xếp hạng (tách riêng với hiện đáp án ngay).</p>
-            {% if missing_pirate_assets %}<p class="hint">Game thiếu {{ missing_pirate_assets|length }} ảnh.</p>{% endif %}
-          </div>
         </div>
         <div data-mode-only="EXAM" hidden>
           <div class="field-group">

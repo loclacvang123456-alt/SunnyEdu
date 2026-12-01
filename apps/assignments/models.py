@@ -11,7 +11,8 @@ class Assignment(models.Model):
     code = models.CharField(max_length=9, unique=True)
     mode = models.CharField(max_length=8, choices=[('PRACTICE', 'Luyện tập'), ('EXAM', 'Bài kiểm tra')], default='PRACTICE')
     game_feedback_enabled = models.BooleanField(default=False)
-    instant_feedback = models.BooleanField(default=False)
+    instant_feedback = models.BooleanField(default=True)
+    time_limit_minutes = models.PositiveSmallIntegerField(default=60)
     status = models.CharField(max_length=12, default='DRAFT')
     opens_at = models.DateTimeField()
     due_at = models.DateTimeField()
@@ -27,7 +28,7 @@ class Assignment(models.Model):
 
     @property
     def shows_instant_feedback(self):
-        return self.mode == 'PRACTICE' or self.instant_feedback
+        return True
 
     class Meta:
         constraints = [models.CheckConstraint(condition=Q(opens_at__lt=models.F('due_at')) & (Q(late_until__isnull=True) | Q(due_at__lte=models.F('late_until'))), name='assignment_valid_dates'), models.CheckConstraint(condition=Q(mode__in=['PRACTICE', 'EXAM']), name='assignment_mode_valid'), models.CheckConstraint(condition=Q(game_feedback_enabled=False) | Q(mode='PRACTICE'), name='game_feedback_practice_only')]

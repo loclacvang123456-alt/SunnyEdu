@@ -56,7 +56,9 @@ export async function createPirateGame({
   totalQuestions = 1,
   onPrevious,
   onNext,
-  onFinish
+  onFinish,
+  useCheckEndpoint = false,
+  allowPrevious = true,
 }) {
   const element = create('section', 'pirate-game');
   const missing = await checkPirateGameAssets();
@@ -82,7 +84,7 @@ export async function createPirateGame({
   const exitBtn = create('a', 'pirate-exit-btn', '← Thoát game');
   exitBtn.href = '/student/';
   scene.append(exitBtn);
-  if (questionIndex > 0) {
+  if (allowPrevious && questionIndex > 0) {
     const previous = create('button', 'pirate-previous-btn', '← Câu trước');
     previous.type = 'button';
     previous.addEventListener('click', () => onPrevious?.());
@@ -336,11 +338,20 @@ export async function createPirateGame({
 
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 20000);
+    const endpoint = useCheckEndpoint
+      ? `/api/v1/attempts/${encodeURIComponent(attemptId)}/responses/${encodeURIComponent(question.question_id)}/check/`
+      : `/api/v1/attempts/${encodeURIComponent(attemptId)}/responses/${encodeURIComponent(question.question_id)}/shot/`;
+    const bodyStr = useCheckEndpoint
+      ? JSON.stringify({option_ids: [pending.optionId], expected_revision: question.response_revision})
+      : pending.body;
+    const headers = useCheckEndpoint
+      ? {'Content-Type': 'application/json', 'X-CSRFToken': csrfToken}
+      : {'Content-Type': 'application/json', 'X-CSRFToken': csrfToken, 'Idempotency-Key': pending.key};
     try {
-      const response = await fetch(`/api/v1/attempts/${encodeURIComponent(attemptId)}/responses/${encodeURIComponent(question.question_id)}/shot/`, {
+      const response = await fetch(endpoint, {
         method: 'POST', credentials: 'same-origin', signal: controller.signal,
-        headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrfToken, 'Idempotency-Key': pending.key},
-        body: pending.body,
+        headers,
+        body: bodyStr,
       });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) {
@@ -355,7 +366,15 @@ export async function createPirateGame({
         }
         return;
       }
-      const receipt = payload.data;
+      const receipt = useCheckEndpoint && payload.data?.feedback
+        ? {
+            option_id: pending.optionId,
+            correct: payload.data.feedback.correct,
+            correct_option_ids: payload.data.feedback.correct_option_ids || [],
+            response_revision: payload.data.response_revision,
+            attempt_revision: payload.data.attempt_revision,
+          }
+        : payload.data;
       if (!receipt || String(receipt.option_id) !== pending.optionId || typeof receipt.correct !== 'boolean' || !Number.isInteger(receipt.response_revision) || !Number.isInteger(receipt.attempt_revision)) {
         showRetry();
         bubbleFeedback.textContent = 'Chưa lưu được. Em hãy thử lại.';
@@ -400,6 +419,14 @@ export async function createPirateGame({
 
   if (question.shot) {
     await showResult(question.shot, false);
+  } else if (useCheckEndpoint && question.feedback && question.selected_options?.length) {
+    await showResult({
+      option_id: question.selected_options[0],
+      correct: Boolean(question.feedback.correct),
+      correct_option_ids: question.feedback.correct_option_ids || [],
+      response_revision: question.response_revision,
+      attempt_revision: 0,
+    }, false);
   } else if (!editable) {
     freeze();
     bubbleFeedback.hidden = false;

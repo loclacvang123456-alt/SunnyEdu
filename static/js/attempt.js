@@ -1,4 +1,5 @@
-import {createPirateGame} from './pirate-game.js?v=9';
+import {createPirateGame} from './pirate-game.js?v=10';
+import {createThreeGame} from './three-games.js?v=1';
 
 const root = document.querySelector('#exercise');
 const form = document.querySelector('#exercise-form');
@@ -24,7 +25,9 @@ let submitting = false;
 let requiresReload = false;
 let activeQuestion = 0;
 let practiceEditable = false;
-let feedbackOn = false;
+let feedbackOn = true;
+let timerInterval = null;
+let autoSubmittingTimeout = false;
 let visibilityActive = root.dataset.attemptStatus === 'IN_PROGRESS';
 const visibilityKey = `sunny-visibility-${attemptId}`;
 let visibilityInFlight = Promise.resolve();
@@ -82,15 +85,21 @@ function showPracticeQuestion(index) {
       panel.style.removeProperty('display');
     }
   });
+  const stateList = [...states.values()];
+  stateList.forEach((s, i) => s.threeGame?.setActive(i === activeQuestion));
   const gameQuestion = panels[activeQuestion].dataset.gameQuestion === 'true';
+  const currentState = stateList[activeQuestion];
+  const lockStepNav = feedbackOn && practiceEditable;
+  const isManualOnly = currentState && !CHECKABLE.has(currentState.type);
   root.dataset.gameEnabled = String(gameQuestion);
   document.body.classList.toggle('is-pirate-game-mode', gameQuestion);
   practiceNavigation.hidden = gameQuestion;
-  previousQuestion.disabled = activeQuestion === 0;
-  previousQuestion.hidden = activeQuestion === 0;
-  nextQuestion.disabled = activeQuestion === panels.length - 1;
-  nextQuestion.hidden = activeQuestion === panels.length - 1;
-  submitButton.hidden = !practiceEditable || activeQuestion !== panels.length - 1;
+  previousQuestion.disabled = lockStepNav || activeQuestion === 0;
+  previousQuestion.hidden = lockStepNav || activeQuestion === 0;
+  nextQuestion.disabled = (lockStepNav && !isManualOnly) || activeQuestion === panels.length - 1;
+  nextQuestion.hidden = (lockStepNav && !isManualOnly) || activeQuestion === panels.length - 1;
+  const hideBottomSubmit = lockStepNav && !isManualOnly;
+  submitButton.hidden = !practiceEditable || activeQuestion !== panels.length - 1 || hideBottomSubmit;
   questionProgress.textContent = `${activeQuestion + 1} / ${panels.length}`;
   requestAnimationFrame(() => { for (const state of states.values()) state.drawMatchLines?.(); });
 }
@@ -347,18 +356,20 @@ function playCorrectSound() {
     const ctx = getAudioContext();
     if (!ctx) return;
     const now = ctx.currentTime;
-    const notes = [523.25, 659.25, 783.99, 1046.50];
+    const notes = [523.25, 659.25];
     notes.forEach((freq, idx) => {
+      const start = now + idx * 0.09;
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = 'sine';
-      osc.frequency.setValueAtTime(freq, now + idx * 0.07);
-      gain.gain.setValueAtTime(0.18, now + idx * 0.07);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.07 + 0.32);
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.linearRampToValueAtTime(0.085, start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.26);
       osc.connect(gain);
       gain.connect(ctx.destination);
-      osc.start(now + idx * 0.07);
-      osc.stop(now + idx * 0.07 + 0.32);
+      osc.start(start);
+      osc.stop(start + 0.28);
     });
   } catch (e) {}
 }
@@ -368,17 +379,21 @@ function playWrongSound() {
     const ctx = getAudioContext();
     if (!ctx) return;
     const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(220, now);
-    osc.frequency.exponentialRampToValueAtTime(130, now + 0.28);
-    gain.gain.setValueAtTime(0.15, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.3);
+    const notes = [310, 230];
+    notes.forEach((freq, idx) => {
+      const start = now + idx * 0.1;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.linearRampToValueAtTime(0.065, start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.24);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.26);
+    });
   } catch (e) {}
 }
 
@@ -567,11 +582,13 @@ function initFullscreenEnforcement() {
 
 function renderQuestion(question, editable, gameEnabled, questionIndex = 0, totalQuestions = 1) {
   const panel = make('section', undefined, 'panel question');
-  const gameQuestion = question.type === 'SINGLE_CHOICE' && gameEnabled && question.pirate_game !== false && !question.passage_text;
+  const theme = question.game_theme || null;
+  const gameQuestion = question.type === 'SINGLE_CHOICE' && theme === 'pirate' && !question.passage_text;
+  const threeQuestion = question.type === 'SINGLE_CHOICE' && (theme === 'hurdle' || theme === 'archery' || theme === 'rocket') && !question.passage_text;
   panel.dataset.gameQuestion = String(gameQuestion);
   const field = make('fieldset');
   field.disabled = !editable;
-  if (!gameQuestion) {
+  if (!gameQuestion && !threeQuestion) {
     const legend = make('legend');
     const promptText = question.type === 'STRESS_CHOICE' ? 'Chọn trọng âm chính của từ:' : question.prompt;
     legend.append(make('span', `Câu ${question.position}`, 'question-number'), document.createTextNode(` ${promptText}`));
@@ -623,11 +640,14 @@ function renderQuestion(question, editable, gameEnabled, questionIndex = 0, tota
       editable,
       questionIndex,
       totalQuestions,
+      useCheckEndpoint: true,
+      allowPrevious: false,
       onPrevious: () => { if (!gameBusy()) showPracticeQuestion(questionIndex - 1); },
       onNext: () => showPracticeQuestion(questionIndex + 1),
-      onFinish: () => submitButton.click(),
+      onFinish: () => doSubmit(false),
       onRecorded: receipt => {
         state.shot = receipt;
+        state.feedback = {correct: receipt.correct, correct_option_ids: receipt.correct_option_ids || []};
         state.revision = receipt.response_revision;
         attemptRevision = Math.max(attemptRevision, receipt.attempt_revision);
         root.dataset.revision = String(attemptRevision);
@@ -644,6 +664,47 @@ function renderQuestion(question, editable, gameEnabled, questionIndex = 0, tota
       const exit = make('a', '← Thoát', 'pirate-exit-btn');
       exit.href = '/student/';
       host.append(exit);
+    });
+  } else if (threeQuestion) {
+    state.threeMode = true;
+    const host = make('div', undefined, 'three-game-host');
+    field.append(host);
+    createThreeGame({
+      theme,
+      question,
+      editable,
+      questionIndex,
+      totalQuestions,
+      playCorrect: playCorrectSound,
+      playWrong: playWrongSound,
+      onNext: () => showPracticeQuestion(questionIndex + 1),
+      onFinish: () => doSubmit(false),
+      onCheck: async selectedOptionId => {
+        const res = await fetch(`${api}responses/${encodeURIComponent(state.id)}/check/`, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrf},
+          body: JSON.stringify({option_ids: [selectedOptionId], expected_revision: state.revision}),
+        });
+        if (!res.ok) {
+          const payload = await res.json().catch(() => ({}));
+          notify(payload.error?.message || 'Chưa kiểm tra được đáp án.', true);
+          return null;
+        }
+        const payload = await res.json();
+        state.revision = payload.data.response_revision;
+        attemptRevision = Math.max(attemptRevision, payload.data.attempt_revision);
+        root.dataset.revision = String(attemptRevision);
+        state.feedback = payload.data.feedback;
+        state.dirty = state.error = false;
+        notify('');
+        updateStatus();
+        return payload.data.feedback;
+      },
+    }).then(game => {
+      state.threeGame = game;
+      host.replaceChildren(game.element);
+      if (questionIndex === activeQuestion) game.setActive(true);
     });
   } else if (question.type === 'SINGLE_CHOICE' || question.type === 'MULTIPLE_CHOICE') {
     const optionLabels = new Map();
@@ -1167,7 +1228,7 @@ function renderQuestion(question, editable, gameEnabled, questionIndex = 0, tota
     field.append(make('p', 'Chưa hỗ trợ ghi âm. Em hãy liên hệ giáo viên.'));
   }
   panel.append(field);
-  if (feedbackOn && editable && !gameQuestion && CHECKABLE.has(question.type)) {
+  if (feedbackOn && editable && !gameQuestion && !threeQuestion && CHECKABLE.has(question.type)) {
     const actionBar = make('div', undefined, 'instant-action-bar');
     const checkBtn = make('button', 'Nộp', 'button primary instant-check-btn');
     checkBtn.type = 'button';
@@ -1199,34 +1260,72 @@ window.addEventListener('beforeunload', event => {
   }
 });
 
+function startAttemptTimer(attempt) {
+  const timerWrap = document.getElementById('exercise-timer');
+  const displayEl = document.getElementById('timer-display');
+  const fillEl = document.getElementById('timer-fill');
+  if (!timerWrap || !displayEl || !fillEl || !attempt.expires_at || !attempt.started_at) return;
+  const totalMs = Math.max(1000, Date.parse(attempt.expires_at) - Date.parse(attempt.started_at));
+  const serverNowMs = attempt.server_now ? Date.parse(attempt.server_now) : Date.now();
+  const clockOffset = Date.now() - serverNowMs;
+  const expiresAtMs = Date.parse(attempt.expires_at);
+  timerWrap.hidden = false;
+
+  const tick = () => {
+    const nowServer = Date.now() - clockOffset;
+    const remainingMs = Math.max(0, expiresAtMs - nowServer);
+    const totalSec = Math.ceil(remainingMs / 1000);
+    const mins = Math.floor(totalSec / 60);
+    const secs = totalSec % 60;
+    displayEl.textContent = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+    const pct = Math.max(0, Math.min(100, (remainingMs / totalMs) * 100));
+    fillEl.style.width = `${pct.toFixed(2)}%`;
+    timerWrap.classList.toggle('is-warning', pct <= 25 && pct > 10);
+    timerWrap.classList.toggle('is-danger', pct <= 10);
+    if (remainingMs <= 0 && !autoSubmittingTimeout) {
+      autoSubmittingTimeout = true;
+      clearInterval(timerInterval);
+      timerInterval = null;
+      notify('Hết thời gian làm bài! Hệ thống đang tự động nộp bài...', true);
+      doSubmit(true);
+    }
+  };
+  tick();
+  timerInterval = setInterval(tick, 250);
+}
+
 try {
   if (!attemptId) throw new Error('Không tìm thấy lượt làm bài. Em hãy quay lại danh sách bài tập.');
   const attempt = await fetchAttempt();
-  feedbackOn = attempt.instant_feedback === true;
+  feedbackOn = true;
   const editable = attempt.status === 'IN_PROGRESS';
   practiceEditable = editable;
   if (editable) {
     initFullscreenEnforcement();
+    startAttemptTimer(attempt);
   }
-  const isGame = root.dataset.mode === 'PRACTICE' && attempt.game_feedback_enabled === true;
-  if (root.dataset.mode === 'PRACTICE') practiceNavigation.append(submitButton);
+  const isGame = attempt.questions.some(q => q.game_theme === 'pirate');
+  practiceNavigation.append(submitButton);
   for (const [qIndex, question] of attempt.questions.entries()) {
     const qNode = renderQuestion(question, editable, isGame, qIndex, attempt.questions.length);
-    if (isGame && qIndex !== 0) {
+    if (qIndex !== 0) {
       qNode.hidden = true;
       qNode.style.setProperty('display', 'none', 'important');
     }
     container.append(qNode);
   }
-  if (root.dataset.mode === 'PRACTICE' && attempt.questions.length) {
-    const unanswered = isGame && editable ? [...states.values()].findIndex(isBlank) : 0;
-    showPracticeQuestion(unanswered < 0 ? attempt.questions.length - 1 : unanswered);
+  if (attempt.questions.length) {
+    let startIdx = 0;
+    if (editable) {
+      const pendingIdx = [...states.values()].findIndex(s => (s.gameMode ? !s.shot && !s.feedback : !s.feedback));
+      startIdx = pendingIdx < 0 ? attempt.questions.length - 1 : pendingIdx;
+    }
+    showPracticeQuestion(startIdx);
   }
   container.setAttribute('aria-busy', 'false');
   empty.hidden = attempt.questions.length !== 0;
   if (!editable) notify('Lượt làm này đã đóng, em chỉ có thể xem câu trả lời.');
   else {
-    if (root.dataset.mode !== 'PRACTICE' && submitButton) submitButton.hidden = false;
     if (attempt.questions.some(q => q.type === 'AUDIO')) {
       submitButton.disabled = true;
       notify('Bài có câu ghi âm chưa được hỗ trợ. Em hãy liên hệ giáo viên trước khi nộp.');
@@ -1313,6 +1412,10 @@ async function doSubmit(force = false) {
     pendingSubmission = null;
     visibilityActive = false;
     practiceEditable = false;
+    if (timerInterval) { clearInterval(timerInterval); timerInterval = null; }
+    const timerWrap = document.getElementById('exercise-timer');
+    if (timerWrap) timerWrap.hidden = true;
+    for (const s of states.values()) s.threeGame?.setActive(false);
     cleanupFullscreen();
     try { sessionStorage.removeItem(visibilityKey); } catch {}
     status.textContent = 'Đã nộp';

@@ -62,8 +62,22 @@ def _validate_schedule(opens_at, due_at, late_policy, late_until=None):
     return effective_late
 
 
+def _parse_time_limit(value):
+    if value is None or str(value).strip() == "":
+        return 60
+    try:
+        if isinstance(value, bool):
+            raise ValueError
+        minutes = int(value)
+    except (TypeError, ValueError) as exc:
+        raise ValidationError("Thời gian làm bài phải là số nguyên từ 1 đến 300 phút.") from exc
+    if not 1 <= minutes <= 300:
+        raise ValidationError("Thời gian làm bài phải từ 1 đến 300 phút.")
+    return minutes
+
+
 @transaction.atomic
-def create_draft_assignment(owner, version_id, title, class_ids, opens_at, due_at, late_policy="ALLOW", late_until=None, mode="PRACTICE", game_feedback_enabled=False, allow_individuals=False, instant_feedback=False):
+def create_draft_assignment(owner, version_id, title, class_ids, opens_at, due_at, late_policy="ALLOW", late_until=None, mode="PRACTICE", game_feedback_enabled=False, allow_individuals=False, instant_feedback=True, time_limit_minutes=60):
     clean_title = (title or "").strip()
     if not 1 <= len(clean_title) <= 200:
         raise ValidationError("Tên bài giao phải từ 1..200 ký tự.")
@@ -79,6 +93,7 @@ def create_draft_assignment(owner, version_id, title, class_ids, opens_at, due_a
         raise ValidationError("Game phản hồi tức thời chỉ dùng được cho bài luyện tập.")
     _validate_game_assets(game_feedback_enabled)
     effective_late = _validate_schedule(opens_at, due_at, late_policy, late_until)
+    limit_int = _parse_time_limit(time_limit_minutes)
     assignment = Assignment.objects.create(
         version=version,
         title=clean_title,
@@ -90,7 +105,8 @@ def create_draft_assignment(owner, version_id, title, class_ids, opens_at, due_a
         late_policy=late_policy,
         mode=mode,
         game_feedback_enabled=game_feedback_enabled,
-        instant_feedback=bool(instant_feedback),
+        instant_feedback=True,
+        time_limit_minutes=limit_int,
     )
     AssignmentClass.objects.bulk_create([AssignmentClass(assignment=assignment, english_class=c) for c in classes])
     from apps.content.auto_tagging import sync_version_and_exercise_auto_tags
@@ -368,7 +384,7 @@ def release_answers(owner, assignment_id, expected_revision):
 
 
 @transaction.atomic
-def assign_targets_with_schedule(owner, assignment_ids, class_ids, student_ids, due_at, max_attempts=1, mode=None, instant_feedback=None):
+def assign_targets_with_schedule(owner, assignment_ids, class_ids, student_ids, due_at, max_attempts=1, mode=None, instant_feedback=None, time_limit_minutes=None):
     """Assign one or more assignments to selected classes and/or individual students with custom due_at & max_attempts."""
     from apps.content.models import CourseExercise
 
@@ -460,9 +476,11 @@ def assign_targets_with_schedule(owner, assignment_ids, class_ids, student_ids, 
             if mode == "EXAM" and assignment.game_feedback_enabled:
                 assignment.game_feedback_enabled = False
         if instant_feedback is not None:
-            assignment.instant_feedback = bool(instant_feedback)
+            assignment.instant_feedback = True
+        if time_limit_minutes is not None:
+            assignment.time_limit_minutes = _parse_time_limit(time_limit_minutes)
         assignment.revision += 1
-        assignment.save(update_fields=["status", "published_at", "opens_at", "due_at", "late_until", "mode", "game_feedback_enabled", "instant_feedback", "revision", "updated_at"])
+        assignment.save(update_fields=["status", "published_at", "opens_at", "due_at", "late_until", "mode", "game_feedback_enabled", "instant_feedback", "time_limit_minutes", "revision", "updated_at"])
 
         if classes_to_link:
             for ce in CourseExercise.objects.filter(assignment=assignment).select_related("course"):

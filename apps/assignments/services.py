@@ -14,8 +14,58 @@ class ConflictError(Exception):
     pass
 
 
+FUN_GAME_THEMES = ('hurdle', 'pirate', 'archery', 'rocket')
+
+
 def question_order_key(attempt_id, question_id):
     return hmac.new(settings.SECRET_KEY.encode(), f'{attempt_id}:question:{question_id}'.encode(), hashlib.sha256).digest()
+
+
+def order_attempt_questions(attempt_id, items, get_question):
+    """Group questions by type (SINGLE_CHOICE first), shuffling group order and questions within each group."""
+    groups = {}
+    for item in items:
+        q = get_question(item)
+        groups.setdefault(q.type, []).append(item)
+
+    def group_sort_key(q_type):
+        if q_type == 'SINGLE_CHOICE':
+            return (0, b'')
+        return (1, hmac.new(settings.SECRET_KEY.encode(), f'{attempt_id}:group:{q_type}'.encode(), hashlib.sha256).digest())
+
+    ordered = []
+    for q_type in sorted(groups.keys(), key=group_sort_key):
+        bucket = groups[q_type]
+        bucket.sort(key=lambda item: question_order_key(attempt_id, get_question(item).id))
+        ordered.extend(bucket)
+    return ordered
+
+
+def assign_game_themes(attempt_id, ordered_questions):
+    """Assign 4 fun game themes across contiguous blocks of SINGLE_CHOICE questions."""
+    eligible = [
+        q for q in ordered_questions
+        if q.type == 'SINGLE_CHOICE'
+        and not q.passage_id
+        and q.pirate_game is not False
+        and 2 <= len(list(q.options.all())) <= 6
+    ]
+    n = len(eligible)
+    if n == 0:
+        return {}
+    shuffled_themes = sorted(
+        FUN_GAME_THEMES,
+        key=lambda name: hmac.new(settings.SECRET_KEY.encode(), f'{attempt_id}:theme:{name}'.encode(), hashlib.sha256).digest(),
+    )
+    if n <= 3:
+        num_blocks = 1
+    else:
+        num_blocks = min(len(shuffled_themes), max(2, (n + 2) // 3))
+    themes = {}
+    for idx, q in enumerate(eligible):
+        block_idx = min(num_blocks - 1, (idx * num_blocks) // n)
+        themes[q.id] = shuffled_themes[block_idx]
+    return themes
 
 
 def course_access_allowed(assignment_id, student):
