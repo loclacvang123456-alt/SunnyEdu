@@ -144,6 +144,22 @@ def _quick_assign(request):
         selected_q_ids = []
         for version in ordered_versions:
             q_ids = list(version.questions.order_by("position").values_list("id", flat=True))
+            q_id_set = set(q_ids)
+            raw_picked = (request.POST.get(f"merge_picked_{version.id}") or "").strip()
+            picked_ids = []
+            if raw_picked:
+                seen_picked = set()
+                for token in raw_picked.split(","):
+                    token = token.strip()
+                    if not token:
+                        continue
+                    try:
+                        pid = uuid.UUID(token)
+                    except ValueError as exc:
+                        raise ValidationError(f"Danh sách câu chọn thủ công của đề {version.exam.title} không hợp lệ.") from exc
+                    if pid in q_id_set and pid not in seen_picked:
+                        seen_picked.add(pid)
+                        picked_ids.append(pid)
             raw_cnt = (request.POST.get(f"merge_count_{version.id}") or "").strip()
             if raw_cnt == "":
                 cnt = len(q_ids)
@@ -152,10 +168,17 @@ def _quick_assign(request):
                     cnt = int(raw_cnt)
                 except ValueError as exc:
                     raise ValidationError(f"Số câu gộp của đề {version.exam.title} không hợp lệ.") from exc
+            if len(picked_ids) > cnt:
+                cnt = len(picked_ids)
             if not 0 <= cnt <= len(q_ids):
                 raise ValidationError(f"Số câu của đề {version.exam.title} phải từ 0 đến {len(q_ids)}.")
-            if cnt > 0:
-                selected_q_ids.extend(random.sample(q_ids, cnt))
+            chosen = list(picked_ids)
+            need = cnt - len(chosen)
+            if need > 0:
+                picked_set = set(chosen)
+                remaining = [qid for qid in q_ids if qid not in picked_set]
+                chosen.extend(random.sample(remaining, need))
+            selected_q_ids.extend(chosen)
         if not 1 <= len(selected_q_ids) <= 100:
             raise ValidationError("Tổng số câu của đề gộp phải từ 1 đến 100 câu.")
         merge_title = (request.POST.get("merge_title") or "").strip() or ("Gộp: " + " + ".join(v.exam.title for v in ordered_versions))[:200]

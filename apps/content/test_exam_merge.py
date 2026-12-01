@@ -129,3 +129,72 @@ class ExamMergeTests(TestCase):
         })
         self.assertEqual(res2.status_code, 302)
         self.assertEqual(Assignment.objects.count(), 3)
+
+    def test_quick_assign_merge_manual_pick_fills_remaining_and_allows_overflow(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from apps.accounts.services import create_student
+        from apps.assignments.models import Assignment
+        from apps.classes.models import EnglishClass, EnglishMembership
+
+        v1 = self.q1.version
+        v2 = self.q2.version
+        q1_extra1 = Question.objects.create(
+            version=v1, position=2, type=Question.Type.WORD_FORM,
+            skill=Question.Skill.WRITING, difficulty=Question.Difficulty.STANDARD,
+            prompt="Extra 1", max_points="1.00",
+        )
+        QuestionOption.objects.create(question=q1_extra1, key="A", position=1, content="extra1")
+        q1_extra2 = Question.objects.create(
+            version=v1, position=3, type=Question.Type.WORD_FORM,
+            skill=Question.Skill.WRITING, difficulty=Question.Difficulty.STANDARD,
+            prompt="Extra 2", max_points="1.00",
+        )
+        QuestionOption.objects.create(question=q1_extra2, key="A", position=1, content="extra2")
+
+        student = create_student("HS Pick", "HSP-01", actor=self.owner)
+        ec = EnglishClass.objects.create(name="Class P", code="CP1", school_year="2026-2027")
+        EnglishMembership.objects.create(english_class=ec, student=student, start_at=timezone.now() - timedelta(days=1))
+
+        self.client.force_login(self.owner)
+        due_str = timezone.localtime(timezone.now() + timedelta(days=3)).strftime("%Y-%m-%dT%H:%M")
+
+        # Pick 1 manual question from v1 with count=2 -> 1 manual + 1 random from v1, plus 1 from v2
+        res = self.client.post("/teacher/assignments/", {
+            "action": "quick_assign",
+            "version_ids": [str(v1.id), str(v2.id)],
+            "due_at": due_str,
+            "late_policy": "BLOCK",
+            "mode": "EXAM",
+            "max_attempts": "1",
+            "class_ids": [str(ec.id)],
+            "merge_assign": "1",
+            "merge_title": "Đề gộp thủ công + random",
+            f"merge_count_{v1.id}": "2",
+            f"merge_picked_{v1.id}": str(self.q1.id),
+            f"merge_count_{v2.id}": "1",
+        })
+        self.assertEqual(res.status_code, 302)
+        a1 = Assignment.objects.get(title="Đề gộp thủ công + random")
+        prompts1 = list(a1.version.questions.values_list("prompt", flat=True))
+        self.assertEqual(len(prompts1), 3)
+        self.assertIn("Question 1", prompts1)
+        self.assertIn("Question 2", prompts1)
+
+        # Pick 3 manual questions from v1 even though count=1 -> backend keeps all 3 picked
+        res2 = self.client.post("/teacher/assignments/", {
+            "action": "quick_assign",
+            "version_ids": [str(v1.id), str(v2.id)],
+            "due_at": due_str,
+            "late_policy": "BLOCK",
+            "mode": "PRACTICE",
+            "class_ids": [str(ec.id)],
+            "merge_assign": "1",
+            "merge_title": "Đề gộp vượt số câu",
+            f"merge_count_{v1.id}": "1",
+            f"merge_picked_{v1.id}": f"{self.q1.id},{q1_extra1.id},{q1_extra2.id}",
+            f"merge_count_{v2.id}": "1",
+        })
+        self.assertEqual(res2.status_code, 302)
+        a2 = Assignment.objects.get(title="Đề gộp vượt số câu")
+        self.assertEqual(a2.version.questions.count(), 4)

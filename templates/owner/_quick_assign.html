@@ -222,6 +222,42 @@
   </div>
 </div>
 
+<div id="modal-merge-pick-questions" class="modal-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="merge-pick-title" style="z-index:1200;">
+  <div class="modal-panel" style="max-width:780px;width:min(94vw,780px);max-height:86vh;display:flex;flex-direction:column;">
+    <div class="modal-header">
+      <h2 id="merge-pick-title" style="margin:0;font-size:18px;">Chọn câu hỏi</h2>
+      <button type="button" class="modal-close" id="merge-pick-close" aria-label="Đóng">×</button>
+    </div>
+    <div class="modal-body" style="padding:16px 20px;overflow-y:auto;flex:1;">
+      <div class="inline-form" style="margin-bottom:10px;justify-content:space-between;width:100%;">
+        <input type="search" id="merge-pick-search" placeholder="🔍 Tìm nội dung câu hỏi..." autocomplete="off" style="flex:1;min-width:180px;">
+        <div class="inline-form">
+          <button type="button" class="button secondary" id="merge-pick-all">Chọn tất cả</button>
+          <button type="button" class="button secondary" id="merge-pick-clear">Bỏ chọn</button>
+        </div>
+      </div>
+      <div id="merge-pick-status" style="margin-bottom:10px;font-size:14px;"></div>
+      <div class="table-wrap" style="max-height:50vh;overflow-y:auto;">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th style="width:40px;"></th>
+              <th style="width:70px;">Câu</th>
+              <th style="width:130px;">Dạng</th>
+              <th>Nội dung</th>
+            </tr>
+          </thead>
+          <tbody id="merge-pick-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="modal-footer" style="padding:12px 20px;border-top:1px solid var(--border,#e2e8f0);display:flex;justify-content:flex-end;gap:10px;">
+      <button type="button" class="button secondary" id="merge-pick-cancel">Hủy</button>
+      <button type="button" class="button primary" id="merge-pick-ok">OK</button>
+    </div>
+  </div>
+</div>
+
 <script type="application/json" id="quick-assigned-by-version">{{ assigned_by_version_json|safe }}</script>
 <script>
 document.addEventListener('DOMContentLoaded', function () {
@@ -236,6 +272,134 @@ document.addEventListener('DOMContentLoaded', function () {
   const mergeTotalEl = document.getElementById('quick-assign-merge-total');
   const mergeBtn = document.getElementById('quick-assign-merge-btn');
   const mergeCounts = new Map();
+  const mergePicked = new Map();
+  const versionQuestionsCache = new Map();
+
+  const pickModal = document.getElementById('modal-merge-pick-questions');
+  const pickTitle = document.getElementById('merge-pick-title');
+  const pickSearch = document.getElementById('merge-pick-search');
+  const pickStatus = document.getElementById('merge-pick-status');
+  const pickTbody = document.getElementById('merge-pick-tbody');
+  const pickAllBtn = document.getElementById('merge-pick-all');
+  const pickClearBtn = document.getElementById('merge-pick-clear');
+  const pickOkBtn = document.getElementById('merge-pick-ok');
+  const pickCancelBtn = document.getElementById('merge-pick-cancel');
+  const pickCloseBtn = document.getElementById('merge-pick-close');
+  let activePickVid = null;
+  let activePickTarget = 0;
+
+  function updatePickStatus() {
+    if (!pickStatus || !pickTbody) return;
+    const checked = pickTbody.querySelectorAll('input[type="checkbox"]:checked').length;
+    pickStatus.replaceChildren();
+    const summary = document.createElement('span');
+    summary.innerHTML = `Đã chọn <strong>${checked}</strong> / <strong>${activePickTarget}</strong> câu đã nhập.`;
+    pickStatus.append(summary);
+    if (checked > activePickTarget) {
+      const warn = document.createElement('div');
+      warn.style.cssText = 'color:#dc2626;font-weight:700;margin-top:4px;';
+      warn.textContent = `Nhiều hơn số lượng câu đã nhập (bấm OK sẽ đẩy số câu lên ${checked}).`;
+      pickStatus.append(warn);
+    } else if (checked > 0 && checked < activePickTarget) {
+      const note = document.createElement('div');
+      note.className = 'muted';
+      note.style.marginTop = '4px';
+      note.textContent = `Còn thiếu ${activePickTarget - checked} câu — sẽ được chọn ngẫu nhiên từ các câu còn lại.`;
+      pickStatus.append(note);
+    }
+  }
+
+  function closePickModal() {
+    if (pickModal) pickModal.hidden = true;
+    activePickVid = null;
+  }
+
+  async function openPickModal(vid, title, targetCount) {
+    if (!pickModal || !pickTbody) return;
+    activePickVid = vid;
+    activePickTarget = targetCount;
+    if (pickTitle) pickTitle.textContent = `Chọn câu: ${title}`;
+    if (pickSearch) pickSearch.value = '';
+    pickTbody.innerHTML = '<tr><td colspan="4" class="muted">Đang tải danh sách câu hỏi...</td></tr>';
+    pickModal.hidden = false;
+    updatePickStatus();
+
+    let questions = versionQuestionsCache.get(vid);
+    if (!questions) {
+      try {
+        const res = await fetch(`/api/v1/owner/versions/${encodeURIComponent(vid)}`, {credentials: 'same-origin'});
+        if (!res.ok) throw new Error();
+        const payload = await res.json();
+        questions = payload.data?.questions || [];
+        versionQuestionsCache.set(vid, questions);
+      } catch (e) {
+        pickTbody.innerHTML = '<tr><td colspan="4" class="muted">Không tải được danh sách câu hỏi.</td></tr>';
+        return;
+      }
+    }
+    if (activePickVid !== vid) return;
+
+    const pickedSet = new Set(mergePicked.get(vid) || []);
+    pickTbody.replaceChildren();
+    questions.forEach(q => {
+      const tr = document.createElement('tr');
+      const tdCb = document.createElement('td');
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.value = q.id;
+      cb.checked = pickedSet.has(q.id);
+      cb.addEventListener('change', updatePickStatus);
+      tdCb.append(cb);
+
+      const tdPos = document.createElement('td');
+      tdPos.textContent = `Câu ${q.position}`;
+
+      const tdType = document.createElement('td');
+      const pill = document.createElement('span');
+      pill.className = 'pill';
+      pill.textContent = q.type;
+      tdType.append(pill);
+
+      const tdPrompt = document.createElement('td');
+      tdPrompt.textContent = (q.prompt || '').length > 100 ? `${q.prompt.slice(0, 100)}…` : (q.prompt || '');
+
+      tr.append(tdCb, tdPos, tdType, tdPrompt);
+      pickTbody.append(tr);
+    });
+    updatePickStatus();
+  }
+
+  pickSearch?.addEventListener('input', () => {
+    const q = normalizeQuickSearch(pickSearch.value.trim());
+    pickTbody?.querySelectorAll('tr').forEach(tr => {
+      tr.style.display = !q || normalizeQuickSearch(tr.textContent).includes(q) ? '' : 'none';
+    });
+  });
+  pickAllBtn?.addEventListener('click', () => {
+    pickTbody?.querySelectorAll('tr').forEach(tr => {
+      if (tr.style.display !== 'none') {
+        const cb = tr.querySelector('input[type="checkbox"]');
+        if (cb) cb.checked = true;
+      }
+    });
+    updatePickStatus();
+  });
+  pickClearBtn?.addEventListener('click', () => {
+    pickTbody?.querySelectorAll('input[type="checkbox"]').forEach(cb => { cb.checked = false; });
+    updatePickStatus();
+  });
+  pickCancelBtn?.addEventListener('click', closePickModal);
+  pickCloseBtn?.addEventListener('click', closePickModal);
+  pickOkBtn?.addEventListener('click', () => {
+    if (!activePickVid || !pickTbody) return;
+    const checkedIds = Array.from(pickTbody.querySelectorAll('input[type="checkbox"]:checked')).map(cb => cb.value);
+    mergePicked.set(activePickVid, checkedIds);
+    if (checkedIds.length > activePickTarget) {
+      mergeCounts.set(activePickVid, checkedIds.length);
+    }
+    closePickModal();
+    syncQuickAssignment();
+  });
 
   let searchTimer = null;
   let hasMore = listEl?.dataset.hasMore === 'true';
@@ -397,7 +561,31 @@ document.addEventListener('DOMContentLoaded', function () {
           const maxLabel = document.createElement('span');
           maxLabel.className = 'muted';
           maxLabel.textContent = `/ ${maxQ} câu`;
-          row.append(nameEl, numInput, maxLabel);
+
+          const pickBtn = document.createElement('button');
+          pickBtn.type = 'button';
+          pickBtn.className = 'button secondary';
+          pickBtn.style.cssText = 'padding:4px 10px;min-height:32px;font-size:13px;';
+          pickBtn.textContent = 'Chọn câu';
+          pickBtn.addEventListener('click', () => {
+            const currentTarget = Math.max(0, Math.min(maxQ, parseInt(numInput.value || '0', 10) || 0));
+            openPickModal(vid, input.dataset.title || 'Đề bài', currentTarget);
+          });
+
+          const pickedIds = mergePicked.get(vid) || [];
+          const pickedHidden = document.createElement('input');
+          pickedHidden.type = 'hidden';
+          pickedHidden.name = `merge_picked_${vid}`;
+          pickedHidden.value = pickedIds.join(',');
+
+          row.append(nameEl, numInput, maxLabel, pickBtn, pickedHidden);
+          if (pickedIds.length > 0) {
+            const manualBadge = document.createElement('span');
+            manualBadge.className = 'pill pill-success';
+            manualBadge.style.marginLeft = 'auto';
+            manualBadge.textContent = `Đã chọn câu thủ công (${pickedIds.length})`;
+            row.append(manualBadge);
+          }
           mergeRowsEl.append(row);
         });
         updateMergeTotal();
@@ -464,6 +652,8 @@ document.addEventListener('DOMContentLoaded', function () {
     if (!button) return;
     const form = document.getElementById('quick-assign-form');
     if (form) form.reset();
+    mergeCounts.clear();
+    mergePicked.clear();
     selectQuickTab('class');
     if (examSearch) {
       examSearch.value = '';
