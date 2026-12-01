@@ -1171,6 +1171,18 @@ function syncModeFields(form) {
   form.querySelectorAll("[data-mode-only]").forEach((el) => {
     el.hidden = el.dataset.modeOnly !== mode;
   });
+  const instantSwitch = form.querySelector("input[name='instant_feedback']");
+  if (instantSwitch) {
+    if (mode === "PRACTICE") {
+      if (!instantSwitch.checked) {
+        instantSwitch.checked = true;
+        instantSwitch.dataset.autoChecked = "true";
+      }
+    } else if (instantSwitch.dataset.autoChecked === "true") {
+      instantSwitch.checked = false;
+      delete instantSwitch.dataset.autoChecked;
+    }
+  }
 }
 document.querySelectorAll("select[name='mode']").forEach((sel) => {
   const form = sel.closest("form");

@@ -7,6 +7,7 @@ from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
 from django.db import transaction
 from django.db.models import F, Q, Count, Sum, Max, Exists, OuterRef, Prefetch
+from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -211,14 +212,20 @@ def _quick_assign(request):
                 mode=mode,
                 instant_feedback=instant_feedback,
             )
-        messages.success(request, f"Đã gộp và giao đề {merged_version.exam.title} ({len(selected_q_ids)} câu).")
+        msg = f"Đã gộp và giao đề {merged_version.exam.title} ({len(selected_q_ids)} câu)."
+        if request.headers.get("X-Requested-With") == "XMLHttpRequest":
+            return JsonResponse({"ok": True, "message": msg, "redirect_url": reverse("owner_assignments")})
+        messages.success(request, msg)
         return redirect("owner_assignments")
 
     with transaction.atomic():
         for version in ordered_versions:
             assignment = create_draft_assignment(request.user, version.id, version.exam.title, list(class_ids), now, due_at, request.POST.get("late_policy", "BLOCK"), mode=mode, game_feedback_enabled=game and version.has_game_questions, allow_individuals=bool(student_ids), instant_feedback=instant_feedback)
             assign_targets_with_schedule(request.user, [assignment.id], list(class_ids), list(student_ids), due_at, max_attempts=max_attempts, mode=mode, instant_feedback=instant_feedback)
-    messages.success(request, f"Đã giao {len(ordered_versions)} bài tập.")
+    msg = f"Đã giao {len(ordered_versions)} bài tập."
+    if request.headers.get("X-Requested-With") == "XMLHttpRequest":
+        return JsonResponse({"ok": True, "message": msg, "redirect_url": reverse("owner_assignments")})
+    messages.success(request, msg)
     return redirect("owner_assignments")
 
 
@@ -282,6 +289,8 @@ def exams(request):
                 messages.success(request, "Đã lưu trữ đề.")
                 return redirect("owner_exams")
         except ValidationError as exc:
+            if request.POST.get("action") == "quick_assign" and request.headers.get("X-Requested-With") == "XMLHttpRequest":
+                return JsonResponse({"ok": False, "error": "; ".join(exc.messages)}, status=400)
             messages.error(request, "; ".join(exc.messages))
 
     q = request.GET.get("q", "").strip()
@@ -368,6 +377,8 @@ def exam_merge(request):
             messages.success(request, f"Đã tạo đề gộp {merged.exam.title} với {merged.questions.count()} câu hỏi.")
             return redirect("owner_version_editor", exam_id=merged.exam_id, version_id=merged.id)
         except ValidationError as exc:
+            if request.POST.get("action") == "quick_assign" and request.headers.get("X-Requested-With") == "XMLHttpRequest":
+                return JsonResponse({"ok": False, "error": "; ".join(exc.messages)}, status=400)
             messages.error(request, "; ".join(exc.messages))
 
     sides = []
@@ -514,6 +525,8 @@ def assignments(request):
         try:
             return _quick_assign(request)
         except ValidationError as exc:
+            if request.POST.get("action") == "quick_assign" and request.headers.get("X-Requested-With") == "XMLHttpRequest":
+                return JsonResponse({"ok": False, "error": "; ".join(exc.messages)}, status=400)
             messages.error(request, "; ".join(exc.messages))
     status_filter = request.GET.get("status", "")
     overdue = request.GET.get("overdue") == "1"
@@ -588,6 +601,8 @@ def assignment_new(request):
             messages.success(request, f"Đã tạo bài giao nháp {a.title} ({a.code}).")
             return redirect("owner_assignment_detail", assignment_id=a.id)
         except ValidationError as exc:
+            if request.POST.get("action") == "quick_assign" and request.headers.get("X-Requested-With") == "XMLHttpRequest":
+                return JsonResponse({"ok": False, "error": "; ".join(exc.messages)}, status=400)
             messages.error(request, "; ".join(exc.messages))
 
     versions = ExamVersion.objects.select_related("exam").filter(exam__created_by=request.user, status=ExamVersion.Status.PUBLISHED).order_by("exam__title", "-number")

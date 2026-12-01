@@ -274,16 +274,17 @@
           </select>
         </div>
         <div data-mode-only="PRACTICE">
-          <p class="hint" style="margin:0">Học sinh làm lại không giới hạn cho đến khi đóng bài; đáp án luôn hiện ngay sau mỗi câu.</p>
+          <p class="hint" style="margin:0">Học sinh làm lại không giới hạn cho đến khi đóng bài.</p>
         </div>
-        <div data-mode-only="EXAM" hidden class="card-stack" style="gap:12px">
+        <div data-mode-only="EXAM" hidden>
           <div class="field-group" style="margin:0">
             <label class="schedule-tries-label" for="course-sched-tries">Số lần được làm</label>
             <input id="course-sched-tries" name="max_attempts" type="number" min="1" max="20" value="1" required>
           </div>
-          <div class="field-group" style="margin:0">
-            <label class="check-row"><input type="checkbox" role="switch" name="instant_feedback"> <span>Hiện đáp án ngay sau mỗi câu</span></label>
-          </div>
+        </div>
+        <div class="field-group" style="margin:0">
+          <label class="check-row"><input type="checkbox" role="switch" name="instant_feedback" checked> <span>Hiện đáp án đúng/sai ngay sau mỗi câu</span></label>
+          <p class="hint" style="margin:4px 0 0">Áp dụng cho mọi dạng bài. Chế độ Luyện tập mặc định luôn bật; chế độ Kiểm tra bật/tắt tùy chọn.</p>
         </div>
       </div>
       </div>

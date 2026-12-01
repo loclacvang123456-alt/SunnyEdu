@@ -385,7 +385,35 @@ body.exercise-practice-page .practice-heading .pill[data-state="pending"] {
 }
 
 .instant-check-btn {
-  margin-top: 12px;
+  margin-top: 0;
+  min-width: 120px;
+}
+
+.instant-action-bar {
+  margin-top: 14px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.instant-answer-row {
+  display: flex;
+  align-items: stretch;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.instant-answer-row > input,
+.instant-answer-row > .word-answer {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.instant-answer-row > .instant-answer-key {
+  flex: 1 1 240px;
+  margin-top: 0;
+  display: flex;
+  align-items: center;
 }
 
 .instant-answer-key {

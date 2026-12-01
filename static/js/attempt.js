@@ -241,23 +241,44 @@ function changed(state) {
   updateStatus();
 }
 
-const CHECK_ON_CHANGE = new Set(['SINGLE_CHOICE', 'STRESS_CHOICE']);
 const CHECKABLE = new Set(['SINGLE_CHOICE', 'MULTIPLE_CHOICE', 'STRESS_CHOICE', 'WORD_ORDER', 'MATCH_IMAGE', 'SENTENCE_TRANSFORM', 'WORD_FORM']);
 
 function addAnswerKey(state, text) {
   if (!text) return;
   const box = make('div', `✓ Đáp án đúng: ${text}`, 'instant-answer-key');
-  state.field.append(box);
+  (state.answerRow || state.field).append(box);
 }
 
 function showFeedback(state, fb, animate = false) {
   state.feedback = fb;
   state.field.disabled = true;
   state.field.dataset.checked = 'true';
-  state.checkButton?.remove();
   state.checkButton = null;
-  state.field.querySelectorAll('.instant-answer-key').forEach(el => el.remove());
+  state.panel?.querySelectorAll('.instant-answer-key').forEach(el => el.remove());
   state.renderFeedback?.(fb, animate);
+  if (state.actionBar) {
+    state.actionBar.replaceChildren();
+    const isPractice = root.dataset.mode === 'PRACTICE';
+    const hasNext = state.questionIndex < state.totalQuestions - 1;
+    if (hasNext) {
+      const nextBtn = make('button', 'Câu tiếp →', 'button primary instant-next-btn');
+      nextBtn.type = 'button';
+      nextBtn.addEventListener('click', () => {
+        if (isPractice) {
+          showPracticeQuestion(state.questionIndex + 1);
+        } else {
+          const panels = container.querySelectorAll(':scope > .question');
+          panels[state.questionIndex + 1]?.scrollIntoView({behavior: 'smooth', block: 'center'});
+        }
+      });
+      state.actionBar.append(nextBtn);
+    } else if (isPractice && practiceEditable) {
+      const finishBtn = make('button', 'Nộp bài', 'button primary instant-next-btn');
+      finishBtn.type = 'button';
+      finishBtn.addEventListener('click', () => doSubmit(false));
+      state.actionBar.append(finishBtn);
+    }
+  }
   if (animate) {
     if (fb.correct) playCorrectSound();
     else playWrongSound();
@@ -587,7 +608,7 @@ function renderQuestion(question, editable, gameEnabled, questionIndex = 0, tota
       field.append(mediaBox);
     }
   }
-  const state = {id: question.question_id, type: question.type, revision: question.response_revision, generation: 0, dirty: false, saving: false, error: false, conflict: false, field, input: null, timer: null, issue: make('div')};
+  const state = {id: question.question_id, type: question.type, revision: question.response_revision, generation: 0, dirty: false, saving: false, error: false, conflict: false, panel, field, input: null, timer: null, issue: make('div'), questionIndex, totalQuestions};
   if (gameQuestion) {
     state.gameMode = true;
     state.gameReady = false;
@@ -689,13 +710,7 @@ function renderQuestion(question, editable, gameEnabled, questionIndex = 0, tota
       applyInstantFeedback(selectedIds, fb.correct_option_ids || [], animate);
     };
 
-    field.addEventListener('change', () => {
-      if (question.type === 'SINGLE_CHOICE' && feedbackOn && editable) {
-        checkAnswer(state);
-      } else {
-        changed(state);
-      }
-    });
+    field.addEventListener('change', () => changed(state));
   } else if (question.type === 'MATCH_IMAGE') {
     const instruction = make('p', 'Kéo hoặc chạm vào tranh và từ để nối.');
     const board = make('div', undefined, 'match-board');
@@ -976,10 +991,7 @@ function renderQuestion(question, editable, gameEnabled, questionIndex = 0, tota
       if (checked && correctId) applyStressFeedback(checked.value, correctId, animate);
     };
 
-    field.addEventListener('change', () => {
-      if (feedbackOn && editable) checkAnswer(state);
-      else changed(state);
-    });
+    field.addEventListener('change', () => changed(state));
   } else if (question.type === 'WORD_ORDER') {
     const instruction = make('p', 'Kéo hoặc chạm vào các từ để xếp câu.');
     const answer = make('div', undefined, 'word-answer');
@@ -1079,7 +1091,10 @@ function renderQuestion(question, editable, gameEnabled, questionIndex = 0, tota
         addAnswerKey(state, fb.correct_answer);
       }
     };
-    field.append(instruction, make('span', 'Câu của em', 'word-label'), answer, make('span', 'Các từ để chọn', 'word-label'), bank);
+    const answerRow = make('div', undefined, 'instant-answer-row');
+    answerRow.append(answer);
+    state.answerRow = answerRow;
+    field.append(instruction, make('span', 'Câu của em', 'word-label'), answerRow, make('span', 'Các từ để chọn', 'word-label'), bank);
   } else if (question.type === 'SENTENCE_TRANSFORM') {
     const id = `answer-${question.question_id}`;
     const instruction = make('p', 'Viết lại câu hoàn chỉnh theo đúng yêu cầu biến đổi:');
@@ -1094,6 +1109,9 @@ function renderQuestion(question, editable, gameEnabled, questionIndex = 0, tota
     input.style.padding = '10px 14px';
     input.style.width = '100%';
     input.addEventListener('input', () => changed(state));
+    const answerRow = make('div', undefined, 'instant-answer-row');
+    answerRow.append(input);
+    state.answerRow = answerRow;
     state.renderFeedback = (fb, animate) => {
       input.classList.remove('input--instant-correct', 'input--instant-wrong');
       input.classList.add(fb.correct ? 'input--instant-correct' : 'input--instant-wrong');
@@ -1103,7 +1121,7 @@ function renderQuestion(question, editable, gameEnabled, questionIndex = 0, tota
         addAnswerKey(state, fb.correct_answer);
       }
     };
-    field.append(instruction, label, input);
+    field.append(instruction, label, answerRow);
     state.input = input;
   } else if (question.type === 'WORD_FORM') {
     const id = `answer-${question.question_id}`;
@@ -1120,6 +1138,9 @@ function renderQuestion(question, editable, gameEnabled, questionIndex = 0, tota
     input.style.padding = '10px 14px';
     input.style.width = '100%';
     input.addEventListener('input', () => changed(state));
+    const answerRow = make('div', undefined, 'instant-answer-row');
+    answerRow.append(input);
+    state.answerRow = answerRow;
     state.renderFeedback = (fb, animate) => {
       input.classList.remove('input--instant-correct', 'input--instant-wrong');
       input.classList.add(fb.correct ? 'input--instant-correct' : 'input--instant-wrong');
@@ -1129,7 +1150,7 @@ function renderQuestion(question, editable, gameEnabled, questionIndex = 0, tota
         addAnswerKey(state, fb.correct_answer);
       }
     };
-    field.append(instruction, label, input);
+    field.append(instruction, label, answerRow);
     state.input = input;
   } else if (question.type === 'TEXT') {
     const id = `answer-${question.question_id}`;
@@ -1145,14 +1166,18 @@ function renderQuestion(question, editable, gameEnabled, questionIndex = 0, tota
   } else {
     field.append(make('p', 'Chưa hỗ trợ ghi âm. Em hãy liên hệ giáo viên.'));
   }
-  if (feedbackOn && editable && !gameQuestion && CHECKABLE.has(question.type) && !CHECK_ON_CHANGE.has(question.type)) {
-    const checkBtn = make('button', 'Kiểm tra đáp án', 'button secondary instant-check-btn');
+  panel.append(field);
+  if (feedbackOn && editable && !gameQuestion && CHECKABLE.has(question.type)) {
+    const actionBar = make('div', undefined, 'instant-action-bar');
+    const checkBtn = make('button', 'Nộp', 'button primary instant-check-btn');
     checkBtn.type = 'button';
     checkBtn.addEventListener('click', () => checkAnswer(state));
     state.checkButton = checkBtn;
-    field.append(checkBtn);
+    state.actionBar = actionBar;
+    actionBar.append(checkBtn);
+    panel.append(actionBar);
   }
-  panel.append(field, state.issue);
+  panel.append(state.issue);
   states.set(state.id, state);
   if (state.type !== 'AUDIO') writeInput(state, question);
   if (question.feedback) showFeedback(state, question.feedback, false);

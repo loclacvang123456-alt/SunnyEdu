@@ -10,7 +10,7 @@
 </div>
 
 <section class="panel">
-  <form method="post" id="assignment-new-form">
+  <form method="post" id="assignment-new-form" novalidate>
     {% csrf_token %}
     <div class="owner-grid-2">
       <div>
@@ -26,11 +26,15 @@
           </select>
           <p class="hint">Không đổi được sau khi giao.</p>
         </div>
+        <div class="field-group">
+          <label class="check-row"><input type="checkbox" role="switch" name="instant_feedback" id="a-instant-feedback" checked> <span>Hiện đáp án đúng/sai ngay sau mỗi câu</span></label>
+          <p class="hint">Áp dụng cho mọi dạng bài (trắc nghiệm, trọng âm, sắp xếp từ, nối tranh, viết lại câu, điền từ). Chế độ Luyện tập mặc định luôn bật; chế độ Kiểm tra bật/tắt tùy chọn.</p>
+        </div>
         <div data-mode-only="PRACTICE">
-          <p class="hint" style="margin-bottom:12px;">Học sinh làm lại không giới hạn cho đến khi đóng bài; đáp án luôn hiện ngay sau mỗi câu.</p>
+          <p class="hint" style="margin-bottom:12px;">Học sinh làm lại không giới hạn cho đến khi đóng bài.</p>
           <div class="field-group">
-            <label class="check-row"><input type="checkbox" role="switch" name="game_feedback_enabled" {% if missing_pirate_assets %}disabled{% endif %}> <span>Bắn thuyền · hiện đúng sai ngay</span></label>
-            <p class="hint">Chỉ dùng cho bài luyện tập, không tính xếp hạng. Sau khi giao không thể đổi đáp án.</p>
+            <label class="check-row"><input type="checkbox" role="switch" name="game_feedback_enabled" {% if missing_pirate_assets %}disabled{% endif %}> <span>Chế độ game bắn thuyền</span></label>
+            <p class="hint">Chỉ là giao diện trò chơi bắn thuyền cho câu trắc nghiệm một đáp án phù hợp, không tính xếp hạng (tách riêng với hiện đáp án ngay).</p>
             {% if missing_pirate_assets %}<p class="hint">Game thiếu {{ missing_pirate_assets|length }} ảnh.</p>{% endif %}
           </div>
         </div>
@@ -38,10 +42,6 @@
           <div class="field-group">
             <label for="a-max-attempts">Số lần được làm</label>
             <input id="a-max-attempts" name="max_attempts" type="number" min="1" max="20" value="1">
-          </div>
-          <div class="field-group">
-            <label class="check-row"><input type="checkbox" role="switch" name="instant_feedback" id="a-instant-feedback"> <span>Hiện đáp án ngay sau mỗi câu</span></label>
-            <p class="hint">Học sinh chọn xong đáp án sẽ biết ngay đúng hay sai, nếu sai sẽ tô xanh đáp án đúng kèm âm thanh & hiệu ứng.</p>
           </div>
         </div>
         <div class="field-group">
@@ -74,7 +74,7 @@
         </div>
       </div>
 
-      <div>
+      <div id="assign-new-targets-panel">
         <label style="font-weight:700;font-size:15px;margin-bottom:8px;display:block;">Đối tượng</label>
         <div class="inline-form" role="tablist" style="margin-bottom:10px">
           <button type="button" class="button primary" id="tab-btn-class" role="tab" aria-selected="true">Lớp tiếng Anh ({{ class_rows|length }})</button>
@@ -352,6 +352,75 @@ document.addEventListener('DOMContentLoaded', function () {
       updateRecipientCount();
     }
   });
+
+  const assignNewForm = document.getElementById('assignment-new-form');
+  if (assignNewForm) {
+    ['change', 'input'].forEach(evt => {
+      assignNewForm.addEventListener(evt, e => {
+        const panel = e.target.closest?.('.assign-panel-error');
+        if (panel) {
+          panel.classList.remove('assign-panel-error');
+          panel.querySelectorAll(':scope > .assign-panel-error-msg').forEach(el => el.remove());
+        }
+      });
+    });
+    assignNewForm.addEventListener('submit', async function (e) {
+      assignNewForm.querySelectorAll('.assign-panel-error').forEach(el => el.classList.remove('assign-panel-error'));
+      assignNewForm.querySelectorAll('.assign-panel-error-msg').forEach(el => el.remove());
+      const errors = [];
+      const titleInput = document.getElementById('a-title');
+      if (!titleInput?.value.trim()) {
+        errors.push({ panel: titleInput?.closest('.field-group'), msg: 'Vui lòng nhập tiêu đề bài giao.' });
+      }
+      if (!versionSelect?.value) {
+        errors.push({ panel: versionSelect?.closest('.field-group'), msg: 'Vui lòng chọn đề bài đã phát hành.' });
+      }
+      const dueInput = document.getElementById('a-due');
+      const dueVal = dueInput?.value ? new Date(dueInput.value) : null;
+      if (!dueVal || Number.isNaN(dueVal.getTime()) || dueVal <= new Date()) {
+        errors.push({ panel: dueInput?.closest('.field-group'), msg: 'Hạn nộp bài phải sau thời điểm hiện tại.' });
+      }
+      const modeSel = document.getElementById('a-mode');
+      if (modeSel?.value === 'EXAM') {
+        const triesInput = document.getElementById('a-max-attempts');
+        const tries = parseInt(triesInput?.value || '', 10);
+        if (Number.isNaN(tries) || tries < 1 || tries > 20) {
+          errors.push({ panel: triesInput?.closest('.field-group'), msg: 'Số lần được làm bài kiểm tra phải từ 1 đến 20.' });
+        }
+      }
+      const hasTarget = Boolean(
+        assignNewForm.querySelector('input[name="class_ids"]:checked:not(:disabled)') ||
+        assignNewForm.querySelector('input[name="course_ids"]:checked:not(:disabled)') ||
+        assignNewForm.querySelector('input[name="student_ids"]:checked:not(:disabled)')
+      );
+      if (!hasTarget) {
+        errors.push({ panel: document.getElementById('assign-new-targets-panel'), msg: 'Vui lòng chọn ít nhất một lớp, khóa học hoặc học sinh.' });
+      }
+      if (!errors.length) return;
+      e.preventDefault();
+      const summaryText = errors.length === 1
+        ? errors[0].msg
+        : 'Chưa thể giao bài do các vấn đề sau:\n• ' + errors.map(x => x.msg).join('\n• ');
+      if (window.sunnyDialog?.notice) {
+        await window.sunnyDialog.notice(summaryText);
+      } else {
+        alert(summaryText);
+      }
+      const seen = new Set();
+      errors.forEach(({ panel, msg }) => {
+        if (!panel) return;
+        panel.classList.add('assign-panel-error');
+        if (!seen.has(panel)) {
+          seen.add(panel);
+          const p = document.createElement('p');
+          p.className = 'assign-panel-error-msg';
+          p.textContent = `⚠ ${msg}`;
+          panel.append(p);
+        }
+      });
+      errors[0].panel?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+  }
 });
 </script>
 {% endblock %}

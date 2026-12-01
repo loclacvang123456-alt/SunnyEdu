@@ -198,3 +198,26 @@ class ExamMergeTests(TestCase):
         self.assertEqual(res2.status_code, 302)
         a2 = Assignment.objects.get(title="Đề gộp vượt số câu")
         self.assertEqual(a2.version.questions.count(), 4)
+
+        # AJAX merge assign returns JSON with ok=True and message
+        res_ajax = self.client.post(
+            "/teacher/assignments/",
+            {
+                "action": "quick_assign",
+                "version_ids": [str(v1.id), str(v2.id)],
+                "due_at": due_str,
+                "late_policy": "BLOCK",
+                "mode": "PRACTICE",
+                "class_ids": [str(ec.id)],
+                "merge_assign": "1",
+                "merge_title": "Đề gộp AJAX",
+                f"merge_count_{v1.id}": "1",
+                f"merge_count_{v2.id}": "1",
+            },
+            HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+        )
+        self.assertEqual(res_ajax.status_code, 200)
+        payload = res_ajax.json()
+        self.assertTrue(payload["ok"])
+        self.assertIn("Đề gộp AJAX", payload["message"])
+        self.assertTrue(payload["redirect_url"].endswith("/teacher/assignments/"))

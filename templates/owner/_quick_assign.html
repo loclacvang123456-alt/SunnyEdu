@@ -4,7 +4,7 @@
       <h2 id="quick-assign-title">Giao bài tập</h2>
       <button type="button" class="modal-close" data-modal-close aria-label="Đóng">×</button>
     </div>
-    <form method="post" action="{% url 'owner_assignments' %}" id="quick-assign-form" style="display:flex;flex-direction:column;flex:1;overflow:hidden;">
+    <form method="post" action="{% url 'owner_assignments' %}" id="quick-assign-form" novalidate style="display:flex;flex-direction:column;flex:1;overflow:hidden;">
       {% csrf_token %}
       <input type="hidden" name="action" value="quick_assign">
       <div class="modal-body" style="overflow-y:auto;flex:1;padding:20px 24px;">
@@ -59,23 +59,23 @@
           </div>
         </div>
 
-        <div data-mode-only="PRACTICE" style="margin-bottom:16px;">
-          <p class="hint" style="margin:0 0 8px;">Học sinh làm lại không giới hạn cho đến khi đóng bài; đáp án luôn hiện ngay sau mỗi câu.</p>
-          <div class="field-group" id="quick-assign-game" hidden style="margin:0;">
-            <label class="check-row"><input type="checkbox" role="switch" name="game_feedback_enabled" {% if missing_pirate_assets %}disabled{% endif %}> <span>Bắn thuyền (hiện đúng/sai ngay)</span></label>
-            <p class="hint">Chỉ áp dụng cho bài có câu trắc nghiệm một đáp án phù hợp.</p>
-          </div>
-        </div>
-        <div data-mode-only="EXAM" hidden style="margin-bottom:16px;">
+        <div class="owner-grid-2" style="margin-bottom:16px;">
           <div class="field-group" style="margin:0;">
-            <label class="check-row"><input type="checkbox" role="switch" name="instant_feedback"> <span>Hiện đáp án ngay sau mỗi câu</span></label>
-            <p class="hint">Học sinh làm đúng/sai hiện luôn, sai tô xanh đáp án đúng, có âm thanh và hiệu ứng.</p>
+            <label class="check-row"><input type="checkbox" role="switch" name="instant_feedback" checked> <span>Hiện đáp án đúng/sai ngay sau mỗi câu</span></label>
+            <p class="hint">Áp dụng cho mọi dạng bài (trắc nghiệm, trọng âm, sắp xếp từ, nối tranh, viết lại câu, điền từ). Chế độ Luyện tập mặc định luôn bật; chế độ Kiểm tra bật/tắt tùy chọn.</p>
+          </div>
+          <div data-mode-only="PRACTICE" style="margin:0;">
+            <div class="field-group" id="quick-assign-game" hidden style="margin:0;">
+              <label class="check-row"><input type="checkbox" role="switch" name="game_feedback_enabled" {% if missing_pirate_assets %}disabled{% endif %}> <span>Chế độ game bắn thuyền</span></label>
+              <p class="hint">Chỉ là giao diện trò chơi bắn thuyền cho câu trắc nghiệm một đáp án phù hợp (tách riêng với hiện đáp án ngay).</p>
+            </div>
+            <p class="hint" style="margin:6px 0 0;">Chế độ Luyện tập: học sinh làm lại không giới hạn cho đến khi đóng bài.</p>
           </div>
         </div>
 
         <hr class="divider" style="margin:12px 0 16px;">
 
-        <div class="field-group" style="margin-bottom:0;">
+        <div class="field-group" id="quick-assign-targets-panel" style="margin-bottom:0;">
           <label style="font-weight:700;font-size:16px;margin-bottom:10px;display:block;color:var(--text,#1e293b);">Đối tượng</label>
           <div class="inline-form" role="tablist" aria-label="Đối tượng giao bài" style="margin-bottom:12px;">
             <button type="button" class="button primary" role="tab" aria-selected="true" aria-controls="quick-panel-class" data-quick-tab="class">Lớp ({{ quick_class_rows|length }})</button>
@@ -652,6 +652,7 @@ document.addEventListener('DOMContentLoaded', function () {
     if (!button) return;
     const form = document.getElementById('quick-assign-form');
     if (form) form.reset();
+    clearAssignErrors();
     mergeCounts.clear();
     mergePicked.clear();
     selectQuickTab('class');
@@ -683,5 +684,144 @@ document.addEventListener('DOMContentLoaded', function () {
     getQuickExamChecks().forEach(input => { input.checked = input.value === targetVid; });
     syncQuickAssignment();
   });
+
+  const quickForm = document.getElementById('quick-assign-form');
+  function clearAssignErrors() {
+    if (!quickForm) return;
+    quickForm.querySelectorAll('.assign-panel-error').forEach(el => el.classList.remove('assign-panel-error'));
+    quickForm.querySelectorAll('.assign-panel-error-msg').forEach(el => el.remove());
+  }
+  function clearPanelError(panel) {
+    if (!panel) return;
+    panel.classList.remove('assign-panel-error');
+    panel.querySelectorAll(':scope > .assign-panel-error-msg').forEach(el => el.remove());
+  }
+  if (quickForm) {
+    ['change', 'input'].forEach(evt => {
+      quickForm.addEventListener(evt, e => {
+        const panel = e.target.closest?.('.assign-panel-error');
+        if (panel) clearPanelError(panel);
+      });
+    });
+    quickForm.addEventListener('submit', async function (e) {
+      clearAssignErrors();
+      const errors = [];
+      const selected = getQuickExamChecks().filter(input => input.checked);
+      const isMerge = e.submitter?.name === 'merge_assign';
+
+      if (selected.length === 0) {
+        errors.push({ panel: listEl, msg: 'Vui lòng chọn ít nhất 1 bài tập cần giao.' });
+      } else if (isMerge) {
+        if (selected.length < 2) {
+          errors.push({ panel: listEl, msg: 'Cần chọn ít nhất 2 đề để giao đề gộp.' });
+        } else {
+          let totalQ = 0;
+          let invalidRowMsg = '';
+          mergeRowsEl?.querySelectorAll('input[type="number"]').forEach(inp => {
+            const maxQ = parseInt(inp.max || '0', 10) || 0;
+            const val = parseInt(inp.value, 10);
+            if (Number.isNaN(val) || val < 0 || val > maxQ) {
+              invalidRowMsg = `Số câu nhập không hợp lệ (chỉ được từ 0 đến ${maxQ} câu).`;
+            } else {
+              totalQ += val;
+            }
+          });
+          if (invalidRowMsg) {
+            errors.push({ panel: mergeBox, msg: invalidRowMsg });
+          } else if (totalQ === 0) {
+            errors.push({ panel: mergeBox, msg: 'Tổng số câu của đề gộp phải lớn hơn 0.' });
+          } else if (totalQ > 100) {
+            errors.push({ panel: mergeBox, msg: `Tổng số câu của đề gộp đang là ${totalQ} câu (tối đa 100 câu).` });
+          }
+        }
+      }
+
+      const dueInput = document.getElementById('quick-assign-due');
+      const dueVal = dueInput?.value ? new Date(dueInput.value) : null;
+      if (!dueVal || Number.isNaN(dueVal.getTime()) || dueVal <= new Date()) {
+        errors.push({ panel: dueInput?.closest('.field-group') || dueInput, msg: 'Hạn nộp bài phải sau thời điểm hiện tại.' });
+      }
+
+      const modeSel = document.getElementById('quick-assign-mode');
+      if (modeSel?.value === 'EXAM') {
+        const triesInput = document.getElementById('quick-assign-tries');
+        const tries = parseInt(triesInput?.value || '', 10);
+        if (Number.isNaN(tries) || tries < 1 || tries > 20) {
+          errors.push({ panel: triesInput?.closest('.field-group') || triesInput, msg: 'Số lần được làm bài kiểm tra phải từ 1 đến 20.' });
+        }
+      }
+
+      const hasTarget = Boolean(
+        quickForm.querySelector('#quick-classes-tbody input[name="class_ids"]:checked:not(:disabled)') ||
+        quickForm.querySelector('#quick-courses-tbody input[name="course_ids"]:checked:not(:disabled)') ||
+        quickForm.querySelector('#quick-students-tbody input[name="student_ids"]:checked:not(:disabled)')
+      );
+      if (!hasTarget) {
+        errors.push({ panel: document.getElementById('quick-assign-targets-panel'), msg: 'Vui lòng chọn ít nhất một lớp, khóa học hoặc học sinh để giao bài.' });
+      }
+
+      if (!errors.length) {
+        e.preventDefault();
+        const submitBtns = Array.from(quickForm.querySelectorAll('button[type="submit"]'));
+        const activeBtn = e.submitter || submitBtns[submitBtns.length - 1];
+        const origLabel = activeBtn?.textContent || '';
+        submitBtns.forEach(b => { b.disabled = true; });
+        if (activeBtn) activeBtn.textContent = 'Đang giao...';
+        try {
+          const formData = new FormData(quickForm);
+          if (isMerge) formData.set('merge_assign', '1');
+          const res = await fetch(quickForm.action, {
+            method: 'POST',
+            body: formData,
+            credentials: 'same-origin',
+            headers: { 'X-Requested-With': 'XMLHttpRequest' },
+          });
+          const payload = await res.json().catch(() => ({}));
+          if (res.ok && payload.ok) {
+            const modal = document.getElementById('modal-quick-assign');
+            if (modal) modal.hidden = true;
+            if (window.sunnyDialog?.success) {
+              await window.sunnyDialog.success(payload.message || 'Đã giao bài tập thành công.');
+            }
+            window.location.href = payload.redirect_url || '/teacher/assignments/';
+            return;
+          }
+          const errMsg = payload.error || 'Không thể giao bài tập. Vui lòng thử lại.';
+          if (window.sunnyDialog?.notice) await window.sunnyDialog.notice(errMsg);
+          else alert(errMsg);
+        } catch (err) {
+          const errMsg = 'Lỗi kết nối khi giao bài. Vui lòng thử lại.';
+          if (window.sunnyDialog?.notice) await window.sunnyDialog.notice(errMsg);
+          else alert(errMsg);
+        } finally {
+          submitBtns.forEach(b => { b.disabled = false; });
+          if (activeBtn) activeBtn.textContent = origLabel;
+        }
+        return;
+      }
+      e.preventDefault();
+      const summaryText = errors.length === 1
+        ? errors[0].msg
+        : 'Chưa thể giao bài do các vấn đề sau:\n• ' + errors.map(x => x.msg).join('\n• ');
+      if (window.sunnyDialog?.notice) {
+        await window.sunnyDialog.notice(summaryText);
+      } else {
+        alert(summaryText);
+      }
+      const seenPanels = new Set();
+      errors.forEach(({ panel, msg }) => {
+        if (!panel) return;
+        panel.classList.add('assign-panel-error');
+        if (!seenPanels.has(panel)) {
+          seenPanels.add(panel);
+          const p = document.createElement('p');
+          p.className = 'assign-panel-error-msg';
+          p.textContent = `⚠ ${msg}`;
+          panel.append(p);
+        }
+      });
+      errors[0].panel?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+  }
 });
 </script>
