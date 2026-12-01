@@ -1,4 +1,4 @@
-import {createPirateGame} from './pirate-game.js?v=10';
+import {createPirateGame} from './pirate-game.js?v=11';
 import {createThreeGame} from './three-games.js?v=1';
 
 const root = document.querySelector('#exercise');

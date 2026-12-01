@@ -467,43 +467,54 @@ body.is-pirate-game-mode .student-main {
 .pirate-cloud-content {
   position: relative;
   z-index: 2;
+  box-sizing: border-box;
   display: flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 0.35rem;
-  width: 90%;
-  padding: 0.2rem;
+  width: 100%;
+  height: 100%;
+  padding: 28% 14% 16%;
   text-align: center;
   pointer-events: none;
 }
 
 .pirate-marker {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  z-index: 3;
+  transform: translate(-50%, -35%);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 2.45rem;
-  height: 2.45rem;
+  width: clamp(3.6rem, 4.9vw, 4.9rem);
+  height: clamp(3.6rem, 4.9vw, 4.9rem);
   border-radius: 50%;
   background: linear-gradient(135deg, #1e3a8a, #2563eb);
   color: #ffffff;
-  font-size: 1.4rem;
+  font-size: clamp(2rem, 2.8vw, 2.8rem);
   font-weight: 900;
-  box-shadow: 0 3px 8px rgba(30, 58, 138, 0.4);
-  border: 2.5px solid #ffffff;
+  line-height: 1;
+  box-shadow: 0 4px 12px rgba(30, 58, 138, 0.45);
+  border: 3.5px solid #ffffff;
+  pointer-events: none;
   transition: transform 0.2s ease, background 0.2s ease;
 }
 
-/* Option text: NEVER line-break within a word */
+/* Option text: wrap cleanly and stay strictly inside the cloud */
 .pirate-option-text {
   display: block;
-  font-size: clamp(1.05rem, 1.45vw, 1.45rem);
+  width: 100%;
+  max-height: 100%;
+  font-size: clamp(0.95rem, 1.35vw, 1.35rem);
   font-weight: 900;
   color: #0f172a;
-  line-height: 1.2;
-  white-space: nowrap !important;
-  word-break: keep-all !important;
-  overflow: visible;
+  line-height: 1.22;
+  white-space: normal;
+  word-break: normal;
+  overflow-wrap: break-word;
+  text-wrap: balance;
+  overflow: hidden;
   text-align: center;
   text-shadow: 0 1px 2px rgba(255, 255, 255, 0.95);
 }
@@ -517,7 +528,7 @@ body.is-pirate-game-mode .student-main {
 
 .pirate-choice:hover:not(.is-disabled) .pirate-marker {
   background: linear-gradient(135deg, #f59e0b, #d97706);
-  transform: scale(1.08);
+  transform: translate(-50%, -35%) scale(1.08);
 }
 
 .pirate-choice.is-selected .pirate-cloud-wrap {
@@ -808,7 +819,7 @@ body.is-pirate-game-mode .student-main {
   .pirate-bubble-prompt { font-size: 1.1rem; }
   .pirate-choices { right: 2%; top: 20%; gap: 6px; }
   .pirate-vessel { height: 130px; }
-  .pirate-marker { width: 2rem; height: 2rem; font-size: 1.1rem; }
+  .pirate-marker { width: 3.2rem; height: 3.2rem; font-size: 1.8rem; border-width: 3px; }
   .pirate-cannon { width: 38%; height: 38%; left: 16%; }
   .pirate-commander { width: 38%; height: 55%; right: -5%; bottom: -15%; }
 }

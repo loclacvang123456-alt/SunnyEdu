@@ -43,6 +43,16 @@ export function checkPirateGameAssets() {
 
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 
+function fitCloudText(el) {
+  el.style.fontSize = '';
+  if (!el.clientWidth || !el.clientHeight) return;
+  let size = parseFloat(getComputedStyle(el).fontSize);
+  while (size > 10 && (el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1)) {
+    size -= 1;
+    el.style.fontSize = `${size}px`;
+  }
+}
+
 /**
  * Return {element, ready, hasPending}.
  */
@@ -104,6 +114,7 @@ export async function createPirateGame({
   choices.setAttribute('role', 'group');
   choices.setAttribute('aria-label', 'Chọn một tàu để bắn');
   const ships = new Map();
+  const optionTexts = [];
 
   for (const [index, option] of question.options.entries()) {
     const wrap = create('div', 'pirate-choice');
@@ -116,14 +127,15 @@ export async function createPirateGame({
     const shipArt = image('reference/choice-ship-master.png', 'pirate-ship-part');
     body.append(shipArt);
 
-    // Large fluffy cloud with centered letter and answer text
+    // Large fluffy cloud with top letter badge and wrapped answer text
     const cloudWrap = create('div', 'pirate-cloud-wrap');
     const cloudImg = image(`cloud-big-${(index % 4) + 1}.png`, 'pirate-cloud-img');
     const cloudContent = create('div', 'pirate-cloud-content');
     const marker = create('span', 'pirate-marker', String.fromCharCode(65 + index));
     const optionText = create('span', 'pirate-option-text', option.content);
-    cloudContent.append(marker, optionText);
-    cloudWrap.append(cloudImg, cloudContent);
+    optionTexts.push(optionText);
+    cloudContent.append(optionText);
+    cloudWrap.append(cloudImg, marker, cloudContent);
 
     const explosion = create('span', 'pirate-explosion', 'BÙM!');
     explosion.hidden = true;
@@ -155,6 +167,12 @@ export async function createPirateGame({
   const commander = image('commander-master.png', 'pirate-commander');
   sceneArt.append(cannon, commander, cannonball);
   scene.append(sceneArt, choices);
+
+  const fitAllCloudTexts = () => optionTexts.forEach(fitCloudText);
+  if (typeof ResizeObserver === 'function') {
+    new ResizeObserver(fitAllCloudTexts).observe(choices);
+  }
+  requestAnimationFrame(fitAllCloudTexts);
 
   // Speech bubble on commander
   const speechBubble = create('div', 'pirate-speech-bubble');
