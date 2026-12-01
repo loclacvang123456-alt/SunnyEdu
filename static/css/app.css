@@ -719,7 +719,12 @@ input[type=checkbox][role=switch]:checked{background:var(--primary)}
 input[type=checkbox][role=switch]:checked::before{transform:translateX(18px)}
 input[type=checkbox][role=switch]:disabled{opacity:.5;cursor:not-allowed}
 
-.st-action-btn{display:inline-flex;align-items:center;justify-content:center;gap:0;padding:8px 11px;overflow:hidden;white-space:nowrap;transition:gap .22s ease,padding .22s ease,background-color .15s ease}
-.st-action-btn .st-action-label{display:inline-block;max-width:0;opacity:0;overflow:hidden;white-space:nowrap;font-size:13px;font-weight:600;line-height:1.2;transition:max-width .26s cubic-bezier(.22,1,.36,1),opacity .18s ease}
-.st-action-btn:not(:disabled):hover,.st-action-btn:not(:disabled):focus-visible{gap:8px;padding:8px 14px}
-.st-action-btn:not(:disabled):hover .st-action-label,.st-action-btn:not(:disabled):focus-visible .st-action-label{max-width:var(--label-w,240px);opacity:1}
+.st-action-btn.has-action-pill{position:relative;width:42px;min-width:42px;height:42px;min-height:42px;padding:0;overflow:visible;background:transparent!important;border-color:transparent!important;box-shadow:none!important}
+.st-action-btn.has-action-pill:hover,.st-action-btn.has-action-pill:focus-visible{z-index:30}
+.st-action-btn.has-action-pill .st-action-pill{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);height:42px;min-width:42px;padding:0 10px;border-radius:10px;background:var(--primary);border:1px solid var(--primary);color:#fff;display:inline-flex;align-items:center;justify-content:center;gap:0;white-space:nowrap;transition:gap .22s ease,padding .22s ease,background-color .15s ease,box-shadow .22s ease}
+.st-action-btn.has-action-pill.danger-btn .st-action-pill{background:var(--danger);border-color:var(--danger)}
+.st-action-btn.has-action-pill.secondary .st-action-pill{background:#fff;border-color:var(--line);color:var(--text)}
+.st-action-btn.has-action-pill.secondary .st-action-pill svg{stroke:currentColor}
+.st-action-btn.has-action-pill .st-action-label{display:inline-block;max-width:0;opacity:0;overflow:hidden;white-space:nowrap;font-size:13px;font-weight:600;line-height:1.2;transition:max-width .26s cubic-bezier(.22,1,.36,1),opacity .18s ease}
+.st-action-btn.has-action-pill:not(:disabled):hover .st-action-pill,.st-action-btn.has-action-pill:not(:disabled):focus-visible .st-action-pill{gap:8px;padding:0 14px;box-shadow:0 8px 20px rgba(15,23,42,.18)}
+.st-action-btn.has-action-pill:not(:disabled):hover .st-action-label,.st-action-btn.has-action-pill:not(:disabled):focus-visible .st-action-label{max-width:var(--label-w,240px);opacity:1}

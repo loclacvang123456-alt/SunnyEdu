@@ -1180,14 +1180,19 @@ document.querySelectorAll("select[name='mode']").forEach((sel) => {
 
 function initActionButtonLabels() {
   document.querySelectorAll(".st-action-btn").forEach((btn) => {
-    if (btn.querySelector(".st-action-label")) return;
+    if (btn.classList.contains("has-action-pill")) return;
     const text = (btn.getAttribute("aria-label") || btn.getAttribute("title") || "").trim();
     if (!text) return;
     btn.removeAttribute("title");
+    const pill = document.createElement("span");
+    pill.className = "st-action-pill";
+    while (btn.firstChild) pill.append(btn.firstChild);
     const label = document.createElement("span");
     label.className = "st-action-label";
     label.textContent = text;
-    btn.append(label);
+    pill.append(label);
+    btn.append(pill);
+    btn.classList.add("has-action-pill");
     const measure = () => {
       const w = label.scrollWidth;
       if (w > 0) btn.style.setProperty("--label-w", `${w}px`);
