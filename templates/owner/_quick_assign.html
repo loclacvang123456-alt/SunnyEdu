@@ -11,12 +11,24 @@
         <div class="field-group">
           <label for="quick-assign-exam-search" style="font-weight:600;">Chọn bài tập cần giao</label>
           <input type="search" id="quick-assign-exam-search" placeholder="🔍 Tìm bài tập theo tên..." autocomplete="off">
-          <div class="checkbox-list" id="quick-assign-exam-list" style="max-height:140px;overflow-y:auto;margin-top:8px;background:var(--bg-subtle,#f8fafc);padding:8px 12px;border-radius:6px;border:1px solid var(--border,#e2e8f0);">
+          <div class="checkbox-list" id="quick-assign-exam-list" data-has-more="{% if quick_versions_has_more %}true{% else %}false{% endif %}" data-next-offset="{{ quick_versions_preview|length }}" style="max-height:160px;overflow-y:auto;margin-top:8px;background:var(--bg-subtle,#f8fafc);padding:8px 12px;border-radius:6px;border:1px solid var(--border,#e2e8f0);">
             {% for version in quick_versions_preview|default:quick_versions %}
-              <label><input type="checkbox" name="version_ids" value="{{ version.id }}" data-title="{{ version.exam.title }}" data-has-game="{% if version.has_game_questions %}true{% else %}false{% endif %}"> <span>{{ version.exam.title }} · v{{ version.number }}</span></label>
+              <label><input type="checkbox" name="version_ids" value="{{ version.id }}" data-title="{{ version.exam.title }}" data-has-game="{% if version.has_game_questions %}true{% else %}false{% endif %}" data-question-count="{{ version.question_count }}"> <span>{{ version.exam.title }} · v{{ version.number }} ({{ version.question_count }} câu)</span></label>
             {% empty %}<p class="empty">Chưa có đề đã phát hành.</p>{% endfor %}
           </div>
+          <p class="muted" id="quick-assign-exam-loading" hidden style="margin:6px 0 0;font-size:13px;">Đang tải thêm đề...</p>
           <p class="muted" id="quick-assign-exam-empty" hidden>Không tìm thấy bài tập.</p>
+
+          <div id="quick-assign-merge-box" hidden style="margin-top:12px;padding:12px 14px;border-radius:8px;border:1px solid #bfdbfe;background:#eff6ff;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+              <strong style="font-size:14px;color:#1e3a8a;">Tùy chọn gộp đề (lấy ngẫu nhiên theo số câu)</strong>
+              <span id="quick-assign-merge-total" style="font-size:13px;font-weight:700;color:#1d4ed8;">Tổng: 0 câu</span>
+            </div>
+            <div style="margin-bottom:10px;">
+              <input type="text" name="merge_title" id="quick-assign-merge-title" maxlength="200" placeholder="Tên đề gộp (để trống sẽ tự đặt theo tên các đề đã chọn)">
+            </div>
+            <div id="quick-assign-merge-rows" style="display:grid;gap:8px;"></div>
+          </div>
         </div>
 
         <div class="owner-grid-2" style="margin-bottom:12px;">
@@ -201,8 +213,9 @@
           </div>
         </div>
       </div>
-      <div class="modal-footer" style="padding:16px 24px;border-top:1px solid var(--border,#e2e8f0);display:flex;justify-content:flex-end;gap:10px;">
+      <div class="modal-footer" style="padding:16px 24px;border-top:1px solid var(--border,#e2e8f0);display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap;">
         <button type="button" class="button secondary" data-modal-close>Hủy</button>
+        <button type="submit" name="merge_assign" value="1" id="quick-assign-merge-btn" class="button secondary" hidden>Giao đề gộp</button>
         <button type="submit" class="button primary">Xác nhận giao bài</button>
       </div>
     </form>
@@ -214,17 +227,47 @@
 document.addEventListener('DOMContentLoaded', function () {
   const normalizeQuickSearch = value => String(value || '').toLocaleLowerCase('vi').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd');
 
-  // Search in exam list with lazy server search
+  // Search & lazy load in exam list
   const examSearch = document.getElementById('quick-assign-exam-search');
   const listEl = document.getElementById('quick-assign-exam-list');
+  const loadingEl = document.getElementById('quick-assign-exam-loading');
+  const mergeBox = document.getElementById('quick-assign-merge-box');
+  const mergeRowsEl = document.getElementById('quick-assign-merge-rows');
+  const mergeTotalEl = document.getElementById('quick-assign-merge-total');
+  const mergeBtn = document.getElementById('quick-assign-merge-btn');
+  const mergeCounts = new Map();
+
   let searchTimer = null;
+  let hasMore = listEl?.dataset.hasMore === 'true';
+  let nextOffset = parseInt(listEl?.dataset.nextOffset || '0', 10) || 0;
+  let loadingMore = false;
+  let activeQuery = '';
+
+  function appendExamItem(item) {
+    if (!listEl || listEl.querySelector(`input[name="version_ids"][value="${item.id}"]`)) return false;
+    const label = document.createElement('label');
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.name = 'version_ids';
+    input.value = item.id;
+    input.dataset.title = item.title;
+    input.dataset.hasGame = String(Boolean(item.has_game));
+    input.dataset.questionCount = String(item.question_count ?? 0);
+    input.addEventListener('change', syncQuickAssignment);
+    const span = document.createElement('span');
+    span.textContent = `${item.title} · v${item.version_number} (${item.question_count ?? 0} câu)`;
+    label.append(input, span);
+    listEl.append(label);
+    return true;
+  }
 
   function filterLocalExams() {
     const query = normalizeQuickSearch(examSearch?.value.trim());
     let visible = 0;
     const labels = listEl?.querySelectorAll('label') || [];
     labels.forEach(label => {
-      const matches = !query || normalizeQuickSearch(label.textContent).includes(query);
+      const cb = label.querySelector('input[name="version_ids"]');
+      const matches = !query || cb?.checked || normalizeQuickSearch(label.textContent).includes(query);
       label.style.display = matches ? '' : 'none';
       if (matches) visible++;
     });
@@ -232,40 +275,45 @@ document.addEventListener('DOMContentLoaded', function () {
     if (emptyEl) emptyEl.hidden = !query || visible > 0;
   }
 
+  async function loadExamPage(query, offset) {
+    if (loadingMore || !listEl) return;
+    loadingMore = true;
+    if (loadingEl) loadingEl.hidden = false;
+    try {
+      const res = await fetch(`/api/v1/owner/exams/quick-search?q=${encodeURIComponent(query)}&offset=${offset}&limit=25`);
+      if (!res.ok) return;
+      const payload = await res.json();
+      if (query !== activeQuery) return;
+      const items = payload.data || [];
+      items.forEach(appendExamItem);
+      hasMore = Boolean(payload.has_more);
+      nextOffset = typeof payload.next_offset === 'number' ? payload.next_offset : offset + items.length;
+      filterLocalExams();
+    } catch (e) {
+    } finally {
+      loadingMore = false;
+      if (loadingEl) loadingEl.hidden = true;
+    }
+  }
+
+  listEl?.addEventListener('scroll', () => {
+    if (!hasMore || loadingMore) return;
+    if (listEl.scrollTop + listEl.clientHeight >= listEl.scrollHeight - 40) {
+      loadExamPage(activeQuery, nextOffset);
+    }
+  });
+
   if (examSearch) {
     examSearch.addEventListener('input', function () {
       filterLocalExams();
       const rawQuery = this.value.trim();
-      if (rawQuery.length >= 2) {
-        clearTimeout(searchTimer);
-        searchTimer = setTimeout(async () => {
-          try {
-            const res = await fetch(`/api/v1/owner/exams/quick-search?q=${encodeURIComponent(rawQuery)}`);
-            if (!res.ok) return;
-            const payload = await res.json();
-            const items = payload.data || [];
-            let added = false;
-            items.forEach(item => {
-              if (!listEl.querySelector(`input[name="version_ids"][value="${item.id}"]`)) {
-                const label = document.createElement('label');
-                const input = document.createElement('input');
-                input.type = 'checkbox';
-                input.name = 'version_ids';
-                input.value = item.id;
-                input.dataset.title = item.title;
-                input.dataset.hasGame = String(item.has_game);
-                input.addEventListener('change', syncQuickAssignment);
-                const span = document.createElement('span');
-                span.textContent = `${item.title} · v${item.version_number}`;
-                label.append(input, span);
-                listEl.append(label);
-                added = true;
-              }
-            });
-            if (added) filterLocalExams();
-          } catch (e) {}
-        }, 200);
-      }
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => {
+        activeQuery = rawQuery;
+        nextOffset = 0;
+        hasMore = true;
+        loadExamPage(rawQuery, 0);
+      }, 200);
     });
   }
 
@@ -304,6 +352,56 @@ document.addEventListener('DOMContentLoaded', function () {
     if (game) {
       game.hidden = !selected.some(input => input.dataset.hasGame === 'true');
       if (game.hidden) game.querySelector('input').checked = false;
+    }
+
+    // Merge options when more than 1 exam is selected
+    const showMerge = selected.length > 1;
+    if (mergeBox) mergeBox.hidden = !showMerge;
+    if (mergeBtn) mergeBtn.hidden = !showMerge;
+    if (mergeRowsEl) {
+      mergeRowsEl.replaceChildren();
+      if (showMerge) {
+        const updateMergeTotal = () => {
+          let total = 0;
+          mergeRowsEl.querySelectorAll('input[type="number"]').forEach(inp => {
+            total += Math.max(0, parseInt(inp.value || '0', 10) || 0);
+          });
+          if (mergeTotalEl) {
+            mergeTotalEl.textContent = total > 100 ? `Tổng: ${total} câu (tối đa 100)` : `Tổng: ${total} câu`;
+            mergeTotalEl.style.color = total === 0 || total > 100 ? '#dc2626' : '#1d4ed8';
+          }
+          return total;
+        };
+        selected.forEach(input => {
+          const vid = input.value;
+          const maxQ = parseInt(input.dataset.questionCount || '0', 10) || 0;
+          const savedVal = mergeCounts.has(vid) ? Math.min(maxQ, mergeCounts.get(vid)) : maxQ;
+          mergeCounts.set(vid, savedVal);
+
+          const row = document.createElement('div');
+          row.style.cssText = 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:14px;';
+          const nameEl = document.createElement('strong');
+          nameEl.textContent = `${input.dataset.title || 'Đề bài'} :`;
+          const numInput = document.createElement('input');
+          numInput.type = 'number';
+          numInput.name = `merge_count_${vid}`;
+          numInput.min = '0';
+          numInput.max = String(maxQ);
+          numInput.value = String(savedVal);
+          numInput.style.cssText = 'width:82px;padding:4px 8px;';
+          numInput.addEventListener('input', () => {
+            const v = Math.max(0, Math.min(maxQ, parseInt(numInput.value || '0', 10) || 0));
+            mergeCounts.set(vid, v);
+            updateMergeTotal();
+          });
+          const maxLabel = document.createElement('span');
+          maxLabel.className = 'muted';
+          maxLabel.textContent = `/ ${maxQ} câu`;
+          row.append(nameEl, numInput, maxLabel);
+          mergeRowsEl.append(row);
+        });
+        updateMergeTotal();
+      }
     }
 
     // Aggregate assigned targets for all selected exams
@@ -382,10 +480,11 @@ document.addEventListener('DOMContentLoaded', function () {
         input.value = targetVid;
         input.dataset.title = button.dataset.examTitle || '';
         input.dataset.hasGame = button.dataset.hasGame || 'false';
+        input.dataset.questionCount = button.dataset.questionCount || '0';
         input.checked = true;
         input.addEventListener('change', syncQuickAssignment);
         const span = document.createElement('span');
-        span.textContent = button.dataset.examTitle || 'Bài tập đã chọn';
+        span.textContent = `${button.dataset.examTitle || 'Bài tập đã chọn'} (${button.dataset.questionCount || 0} câu)`;
         label.append(input, span);
         listEl.prepend(label);
         existingInput = input;

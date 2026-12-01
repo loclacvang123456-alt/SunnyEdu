@@ -39,12 +39,19 @@ from .owner_views import owner_context, parse_local_dt, pending_grading_conditio
 
 def _quick_assign_context(user):
     game_questions = Question.objects.filter(version_id=OuterRef("pk"), type="SINGLE_CHOICE").exclude(pirate_game=False)
-    versions = ExamVersion.objects.filter(exam__created_by=user, exam__archived_at__isnull=True, status=ExamVersion.Status.PUBLISHED).select_related("exam").annotate(has_game_questions=Exists(game_questions)).order_by("exam__title", "-number")
+    versions = (
+        ExamVersion.objects.filter(exam__created_by=user, exam__archived_at__isnull=True, status=ExamVersion.Status.PUBLISHED)
+        .select_related("exam")
+        .annotate(has_game_questions=Exists(game_questions), question_count=Count("questions"))
+        .order_by("exam__title", "-number")
+    )
     now = timezone.localtime(timezone.now()).replace(second=0, microsecond=0)
 
     target_data = build_assign_target_rows(owner=user)
-    # Lazy optimization: only evaluate assignments for top 50 versions to keep initial page loads instant (<10ms)
-    preview_versions = list(versions[:50])
+    # Lazy optimization: only load initial 25 versions; remaining items load on scroll/search
+    preview_versions = list(versions[:26])
+    has_more_versions = len(preview_versions) > 25
+    preview_versions = preview_versions[:25]
     assignments = (
         Assignment.objects.filter(
             version__in=preview_versions,
@@ -74,6 +81,7 @@ def _quick_assign_context(user):
     return {
         "quick_versions": versions,
         "quick_versions_preview": preview_versions,
+        "quick_versions_has_more": has_more_versions,
         "classes": target_data["class_rows"],
         "quick_courses": target_data["course_rows"],
         "quick_students": target_data["student_rows"],
@@ -87,17 +95,21 @@ def _quick_assign_context(user):
 
 
 def _quick_assign(request):
+    import random
     import uuid
 
     try:
-        ids = {uuid.UUID(value) for value in request.POST.getlist("version_ids")}
+        ordered_ids = list(dict.fromkeys(uuid.UUID(value) for value in request.POST.getlist("version_ids")))
     except (ValueError, TypeError):
         raise ValidationError("Danh sách bài tập không hợp lệ.")
-    if not ids:
+    if not ordered_ids:
         raise ValidationError("Hãy chọn ít nhất một bài tập.")
-    versions = list(_quick_assign_context(request.user)["quick_versions"].filter(pk__in=ids))
-    if len(versions) != len(ids):
+    versions = list(_quick_assign_context(request.user)["quick_versions"].filter(pk__in=ordered_ids))
+    if len(versions) != len(ordered_ids):
         raise ValidationError("Một bài tập không tồn tại hoặc chưa được phát hành.")
+    ver_by_id = {v.id: v for v in versions}
+    ordered_versions = [ver_by_id[vid] for vid in ordered_ids]
+
     due_at = parse_local_dt(request.POST.get("due_at"))
     now = timezone.now()
     if not due_at or due_at <= now:
@@ -108,7 +120,8 @@ def _quick_assign(request):
     game = mode == "PRACTICE" and request.POST.get("game_feedback_enabled") == "on"
     instant_feedback = request.POST.get("instant_feedback") == "on"
     max_attempts = request.POST.get("max_attempts", "1")
-    if game and not any(version.has_game_questions for version in versions):
+    merge_assign = request.POST.get("merge_assign") == "1"
+    if game and not any(version.has_game_questions for version in ordered_versions):
         raise ValidationError("Các bài đã chọn không có câu hỏi phù hợp với bắn thuyền.")
     try:
         class_ids = {uuid.UUID(value) for value in request.POST.getlist("class_ids")}
@@ -124,11 +137,65 @@ def _quick_assign(request):
         raise ValidationError("Hãy chọn lớp, khóa học có lớp, hoặc học sinh.")
     if not EnglishMembership.objects.filter(english_class_id__in=class_ids, end_at__isnull=True, student__role="STUDENT", student__status="ACTIVE").exists() and not student_ids:
         raise ValidationError("Các lớp đã chọn chưa có học sinh đang hoạt động.")
+
+    if merge_assign:
+        if len(ordered_versions) < 2:
+            raise ValidationError("Cần chọn ít nhất 2 đề để giao đề gộp.")
+        selected_q_ids = []
+        for version in ordered_versions:
+            q_ids = list(version.questions.order_by("position").values_list("id", flat=True))
+            raw_cnt = (request.POST.get(f"merge_count_{version.id}") or "").strip()
+            if raw_cnt == "":
+                cnt = len(q_ids)
+            else:
+                try:
+                    cnt = int(raw_cnt)
+                except ValueError as exc:
+                    raise ValidationError(f"Số câu gộp của đề {version.exam.title} không hợp lệ.") from exc
+            if not 0 <= cnt <= len(q_ids):
+                raise ValidationError(f"Số câu của đề {version.exam.title} phải từ 0 đến {len(q_ids)}.")
+            if cnt > 0:
+                selected_q_ids.extend(random.sample(q_ids, cnt))
+        if not 1 <= len(selected_q_ids) <= 100:
+            raise ValidationError("Tổng số câu của đề gộp phải từ 1 đến 100 câu.")
+        merge_title = (request.POST.get("merge_title") or "").strip() or ("Gộp: " + " + ".join(v.exam.title for v in ordered_versions))[:200]
+        with transaction.atomic():
+            merged_version = merge_questions_into_new_exam(request.user, merge_title, selected_q_ids)
+            merged_version.status = ExamVersion.Status.PUBLISHED
+            merged_version.published_at = now
+            merged_version.save(update_fields=["status", "published_at"])
+            has_game = merged_version.questions.filter(type="SINGLE_CHOICE").exclude(pirate_game=False).exists()
+            assignment = create_draft_assignment(
+                request.user,
+                merged_version.id,
+                merged_version.exam.title,
+                list(class_ids),
+                now,
+                due_at,
+                request.POST.get("late_policy", "BLOCK"),
+                mode=mode,
+                game_feedback_enabled=game and has_game,
+                allow_individuals=bool(student_ids),
+                instant_feedback=instant_feedback,
+            )
+            assign_targets_with_schedule(
+                request.user,
+                [assignment.id],
+                list(class_ids),
+                list(student_ids),
+                due_at,
+                max_attempts=max_attempts,
+                mode=mode,
+                instant_feedback=instant_feedback,
+            )
+        messages.success(request, f"Đã gộp và giao đề {merged_version.exam.title} ({len(selected_q_ids)} câu).")
+        return redirect("owner_assignments")
+
     with transaction.atomic():
-        for version in versions:
+        for version in ordered_versions:
             assignment = create_draft_assignment(request.user, version.id, version.exam.title, list(class_ids), now, due_at, request.POST.get("late_policy", "BLOCK"), mode=mode, game_feedback_enabled=game and version.has_game_questions, allow_individuals=bool(student_ids), instant_feedback=instant_feedback)
             assign_targets_with_schedule(request.user, [assignment.id], list(class_ids), list(student_ids), due_at, max_attempts=max_attempts, mode=mode, instant_feedback=instant_feedback)
-    messages.success(request, f"Đã giao {len(versions)} bài tập.")
+    messages.success(request, f"Đã giao {len(ordered_versions)} bài tập.")
     return redirect("owner_assignments")
 
 

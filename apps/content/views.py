@@ -508,23 +508,35 @@ def batch_import_commit(request):
 @require_GET
 @owner_api_required
 def quick_search_exam_versions(request):
+    from django.db.models import Count
     q = request.GET.get("q", "").strip()
+    try:
+        offset = max(0, int(request.GET.get("offset", 0)))
+        limit = max(1, min(50, int(request.GET.get("limit", 25))))
+    except (ValueError, TypeError):
+        offset, limit = 0, 25
     game_questions = Question.objects.filter(version_id=OuterRef("pk"), type="SINGLE_CHOICE").exclude(pirate_game=False)
     qs = ExamVersion.objects.filter(
         exam__created_by=request.user,
         exam__archived_at__isnull=True,
         status=ExamVersion.Status.PUBLISHED,
-    ).select_related("exam").annotate(has_game_questions=Exists(game_questions))
+    ).select_related("exam").annotate(
+        has_game_questions=Exists(game_questions),
+        question_count=Count("questions"),
+    )
     if q:
         qs = qs.filter(exam__title__icontains=q)
-    versions = qs.order_by("exam__title", "-number")[:30]
+    versions = list(qs.order_by("exam__title", "-number")[offset:offset + limit + 1])
+    has_more = len(versions) > limit
+    versions = versions[:limit]
     data = [
         {
             "id": str(v.id),
             "title": v.exam.title,
             "version_number": v.number,
             "has_game": bool(v.has_game_questions),
+            "question_count": v.question_count,
         }
         for v in versions
     ]
-    return JsonResponse({"data": data})
+    return JsonResponse({"data": data, "has_more": has_more, "next_offset": offset + len(data)})

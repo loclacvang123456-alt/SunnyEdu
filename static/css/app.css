@@ -718,3 +718,8 @@ input[type=checkbox][role=switch]::before{content:"";position:absolute;top:3px;l
 input[type=checkbox][role=switch]:checked{background:var(--primary)}
 input[type=checkbox][role=switch]:checked::before{transform:translateX(18px)}
 input[type=checkbox][role=switch]:disabled{opacity:.5;cursor:not-allowed}
+
+.st-action-btn{display:inline-flex;align-items:center;justify-content:center;gap:0;padding:8px 11px;overflow:hidden;white-space:nowrap;transition:gap .22s ease,padding .22s ease,background-color .15s ease}
+.st-action-btn .st-action-label{display:inline-block;max-width:0;opacity:0;overflow:hidden;white-space:nowrap;font-size:13px;font-weight:600;line-height:1.2;transition:max-width .26s cubic-bezier(.22,1,.36,1),opacity .18s ease}
+.st-action-btn:not(:disabled):hover,.st-action-btn:not(:disabled):focus-visible{gap:8px;padding:8px 14px}
+.st-action-btn:not(:disabled):hover .st-action-label,.st-action-btn:not(:disabled):focus-visible .st-action-label{max-width:var(--label-w,240px);opacity:1}

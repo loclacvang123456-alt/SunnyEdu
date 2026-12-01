@@ -1178,3 +1178,24 @@ document.querySelectorAll("select[name='mode']").forEach((sel) => {
   sel.addEventListener("change", () => syncModeFields(form));
 });
 
+function initActionButtonLabels() {
+  document.querySelectorAll(".st-action-btn").forEach((btn) => {
+    if (btn.querySelector(".st-action-label")) return;
+    const text = (btn.getAttribute("aria-label") || btn.getAttribute("title") || "").trim();
+    if (!text) return;
+    btn.removeAttribute("title");
+    const label = document.createElement("span");
+    label.className = "st-action-label";
+    label.textContent = text;
+    btn.append(label);
+    const measure = () => {
+      const w = label.scrollWidth;
+      if (w > 0) btn.style.setProperty("--label-w", `${w}px`);
+    };
+    btn.addEventListener("mouseenter", measure);
+    btn.addEventListener("focus", measure);
+    measure();
+  });
+}
+initActionButtonLabels();
+

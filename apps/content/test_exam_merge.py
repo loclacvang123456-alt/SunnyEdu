@@ -69,3 +69,63 @@ class ExamMergeTests(TestCase):
     def test_merge_rejects_other_owner_question(self):
         with self.assertRaises(ValidationError):
             merge_questions_into_new_exam(self.owner, "Bad Merge", [self.q1.id, self.other_q.id])
+
+    def test_quick_search_pagination_and_question_count(self):
+        self.client.force_login(self.owner)
+        res = self.client.get("/api/v1/owner/exams/quick-search?offset=0&limit=1")
+        self.assertEqual(res.status_code, 200)
+        payload = res.json()
+        self.assertEqual(len(payload["data"]), 1)
+        self.assertTrue(payload["has_more"])
+        self.assertEqual(payload["next_offset"], 1)
+        self.assertEqual(payload["data"][0]["question_count"], 1)
+
+    def test_quick_assign_merge_vs_individual(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from apps.accounts.services import create_student
+        from apps.assignments.models import Assignment
+        from apps.classes.models import EnglishClass, EnglishMembership
+
+        student = create_student("HS Merge", "HSM-01", actor=self.owner)
+        ec = EnglishClass.objects.create(name="Class M", code="CM1", school_year="2026-2027")
+        EnglishMembership.objects.create(english_class=ec, student=student, start_at=timezone.now() - timedelta(days=1))
+
+        self.client.force_login(self.owner)
+        due_str = timezone.localtime(timezone.now() + timedelta(days=3)).strftime("%Y-%m-%dT%H:%M")
+        v1 = self.q1.version
+        v2 = self.q2.version
+
+        # 1) Merge assign -> creates 1 merged assignment with 2 questions
+        res = self.client.post("/teacher/assignments/", {
+            "action": "quick_assign",
+            "version_ids": [str(v1.id), str(v2.id)],
+            "due_at": due_str,
+            "late_policy": "BLOCK",
+            "mode": "EXAM",
+            "max_attempts": "2",
+            "class_ids": [str(ec.id)],
+            "merge_assign": "1",
+            "merge_title": "Đề gộp kiểm tra",
+            f"merge_count_{v1.id}": "1",
+            f"merge_count_{v2.id}": "1",
+        })
+        self.assertEqual(res.status_code, 302)
+        self.assertEqual(Assignment.objects.count(), 1)
+        merged_a = Assignment.objects.first()
+        self.assertEqual(merged_a.title, "Đề gộp kiểm tra")
+        self.assertEqual(merged_a.version.status, ExamVersion.Status.PUBLISHED)
+        self.assertEqual(merged_a.version.questions.count(), 2)
+        self.assertEqual(merged_a.recipients.count(), 1)
+
+        # 2) Normal assign (no merge_assign) -> creates 2 separate assignments
+        res2 = self.client.post("/teacher/assignments/", {
+            "action": "quick_assign",
+            "version_ids": [str(v1.id), str(v2.id)],
+            "due_at": due_str,
+            "late_policy": "BLOCK",
+            "mode": "PRACTICE",
+            "class_ids": [str(ec.id)],
+        })
+        self.assertEqual(res2.status_code, 302)
+        self.assertEqual(Assignment.objects.count(), 3)
