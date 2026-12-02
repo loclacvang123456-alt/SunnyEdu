@@ -29,6 +29,7 @@ let activeQuestion = 0;
 let practiceEditable = false;
 let feedbackOn = true;
 let timerInterval = null;
+let autoNextInterval = null;
 let autoSubmittingTimeout = false;
 let visibilityActive = root.dataset.attemptStatus === 'IN_PROGRESS';
 const visibilityKey = `sunny-visibility-${attemptId}`;
@@ -75,6 +76,7 @@ window.addEventListener('online', flushVisibility);
 trackVisibility();
 
 function showPracticeQuestion(index) {
+  if (autoNextInterval) { clearInterval(autoNextInterval); autoNextInterval = null; }
   const panels = [...container.querySelectorAll(':scope > .question')];
   if (!panels.length) return;
   activeQuestion = Math.max(0, Math.min(index, panels.length - 1));
@@ -319,17 +321,32 @@ function showFeedback(state, fb, animate = false) {
     const isPractice = root.dataset.mode === 'PRACTICE';
     const hasNext = state.questionIndex < state.totalQuestions - 1;
     if (hasNext) {
-      const nextBtn = make('button', 'Câu tiếp →', 'button primary instant-next-btn');
-      nextBtn.type = 'button';
-      nextBtn.addEventListener('click', () => {
+      const goNext = () => {
+        if (autoNextInterval) { clearInterval(autoNextInterval); autoNextInterval = null; }
         if (isPractice) {
           showPracticeQuestion(state.questionIndex + 1);
         } else {
           const panels = container.querySelectorAll(':scope > .question');
           panels[state.questionIndex + 1]?.scrollIntoView({behavior: 'smooth', block: 'center'});
         }
-      });
+      };
+      const nextBtn = make('button', 'Câu tiếp →', 'button primary instant-next-btn');
+      nextBtn.type = 'button';
+      nextBtn.addEventListener('click', goNext);
       state.actionBar.append(nextBtn);
+      if (animate) {
+        if (autoNextInterval) clearInterval(autoNextInterval);
+        let secs = 5;
+        nextBtn.textContent = `Câu tiếp → (${secs}s)`;
+        autoNextInterval = setInterval(() => {
+          secs -= 1;
+          if (secs <= 0) {
+            goNext();
+          } else {
+            nextBtn.textContent = `Câu tiếp → (${secs}s)`;
+          }
+        }, 1000);
+      }
     } else if (isPractice && practiceEditable) {
       const finishBtn = make('button', 'Nộp bài', 'button primary instant-next-btn');
       finishBtn.type = 'button';
@@ -782,6 +799,14 @@ function renderQuestion(question, editable, gameEnabled, questionIndex = 0, tota
       const optionSpan = make('span');
       appendRichText(optionSpan, option.content);
       label.append(input, optionSpan);
+      if (isSingle) {
+        label.addEventListener('click', event => {
+          if (!feedbackOn || !editable || state.feedback || state.checking) return;
+          event.preventDefault();
+          input.checked = true;
+          checkAnswer(state);
+        });
+      }
       optionsWrap.append(label);
       optionLabels.set(option.id, label);
     }
