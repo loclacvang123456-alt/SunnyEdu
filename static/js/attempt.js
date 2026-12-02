@@ -1,7 +1,7 @@
 import {createPirateGame} from './pirate-game.js?v=12';
 import {createThreeGame} from './three-games.js?v=2';
 import {appendRichText} from './rich-text.js?v=1';
-import {createSpeakingStage} from './speaking-stage.js?v=1';
+import {createSpeakingStage} from './speaking-stage.js?v=2';
 
 const root = document.querySelector('#exercise');
 const form = document.querySelector('#exercise-form');

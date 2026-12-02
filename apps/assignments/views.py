@@ -347,6 +347,11 @@ def speak(request, attempt_id, question_id):
     if not response_obj or response_obj.question.type != 'AUDIO':
         return error('NOT_FOUND', 'Không tìm thấy câu hỏi nói.', 404)
 
+    prev_attempts = int((response_obj.checked_feedback or {}).get('attempts_used', 0)) if isinstance(response_obj.checked_feedback, dict) else 0
+    max_speaking_attempts = 3  # 1 lần đọc đầu + tối đa 2 lần đọc lại
+    if prev_attempts >= max_speaking_attempts:
+        return error('RETRY_LIMIT', 'Em đã dùng hết 2 lượt đọc lại cho câu này.', 403)
+
     retry_after = consume('speaking-attempt', str(request.user.pk), 20, minutes=10)
     if retry_after:
         resp = error('RATE_LIMIT', 'Em đã thử nhiều lần. Hãy đợi một chút rồi thử lại.', 429)
@@ -413,6 +418,8 @@ def speak(request, attempt_id, question_id):
         'max_points': str(question.max_points),
         'correct': overall_score >= pass_threshold,
         'threshold': pass_threshold,
+        'attempts_used': prev_attempts + 1,
+        'max_attempts': max_speaking_attempts,
     }
 
     with transaction.atomic():

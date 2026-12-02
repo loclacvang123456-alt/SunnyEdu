@@ -1,7 +1,7 @@
 {% extends "student/base.html" %}
 {% load static %}
 {% block title %}{{ assignment.title }} | Sunny Edu{% endblock %}
-{% block head %}<link rel="stylesheet" href="{% static 'css/pirate-game.css' %}?v=10"><link rel="stylesheet" href="{% static 'css/exercise-focus.css' %}?v=7"><link rel="stylesheet" href="{% static 'css/speaking-stage.css' %}?v=1">{% endblock %}
+{% block head %}<link rel="stylesheet" href="{% static 'css/pirate-game.css' %}?v=10"><link rel="stylesheet" href="{% static 'css/exercise-focus.css' %}?v=7"><link rel="stylesheet" href="{% static 'css/speaking-stage.css' %}?v=2">{% endblock %}
 {% block body_class %}app-page{% if assignment.mode == 'PRACTICE' %} exercise-practice-page{% endif %}{% endblock %}
 {% block content %}
 {% if assignment.mode == 'PRACTICE' %}
@@ -44,6 +44,6 @@
 </div>
 <noscript>Cần bật JavaScript để tải câu hỏi và lưu bài.</noscript>
 {% endblock %}
-{% block scripts %}<script type="module" src="{% static 'js/attempt.js' %}?v=26"></script>{% endblock %}
+{% block scripts %}<script type="module" src="{% static 'js/attempt.js' %}?v=27"></script>{% endblock %}
 
 {% block seasonal %}{% endblock %}

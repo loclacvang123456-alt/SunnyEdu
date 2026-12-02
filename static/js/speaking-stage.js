@@ -196,27 +196,54 @@ export function createSpeakingStage({question, attemptId, csrfToken, editable, o
   bubbleText.textContent = editable
     ? 'Chào em! Bấm nút micro rồi đọc to câu bên dưới cho bác Edison nghe nhé!'
     : 'Em hãy xem lại kết quả đọc của mình nhé!';
-  bubble.append(scoreBadge, bubbleText);
+  const issuesBox = document.createElement('div');
+  issuesBox.className = 'edison-issues';
+  issuesBox.hidden = true;
+  bubble.append(scoreBadge, bubbleText, issuesBox);
 
   hero.append(charWrap, bubble);
 
-  // Middle: Frameless BIG BOLD Sentence (word-by-word spans)
+  // Middle: Frameless BIG BOLD Sentence (word-by-word spans + IPA underneath)
   const sentenceEl = document.createElement('div');
   sentenceEl.className = 'sp-sentence';
-  const wordSpans = tokens.map(tok => {
+  const wordItems = tokens.map(tok => {
+    const wrap = document.createElement('span');
+    wrap.className = 'sp-word-wrap';
     const span = document.createElement('span');
     span.className = 'sp-word';
     span.textContent = tok.display;
-    sentenceEl.append(span, document.createTextNode(' '));
-    return span;
+    const ipaEl = document.createElement('span');
+    ipaEl.className = 'sp-word-ipa';
+    ipaEl.hidden = true;
+    wrap.append(span, ipaEl);
+    sentenceEl.append(wrap);
+    return {tok, span, ipaEl};
   });
+  const wordSpans = wordItems.map(item => item.span);
 
   // Bottom: Single Record / Stop-and-Grade button
+  const MAX_ATTEMPTS = 3; // 1 lần đọc đầu + tối đa 2 lần đọc lại
+  let attemptsUsed = Number(question.feedback?.attempts_used || 0);
   const micBtn = document.createElement('button');
   micBtn.type = 'button';
   micBtn.className = 'sp-mic-btn';
-  micBtn.textContent = '🎙️ Bắt đầu đọc';
   if (!editable) micBtn.hidden = true;
+
+  function syncMicButton() {
+    if (!editable) return;
+    const retriesLeft = Math.max(0, MAX_ATTEMPTS - attemptsUsed);
+    if (attemptsUsed === 0) {
+      micBtn.disabled = false;
+      micBtn.textContent = '🎙️ Bắt đầu đọc';
+    } else if (retriesLeft > 0) {
+      micBtn.disabled = false;
+      micBtn.textContent = `🎙️ Đọc lại (còn ${retriesLeft} lần)`;
+    } else {
+      micBtn.disabled = true;
+      micBtn.textContent = 'Đã hết lượt đọc lại';
+    }
+  }
+  syncMicButton();
 
   stage.append(hero, sentenceEl, micBtn);
 
@@ -230,8 +257,14 @@ export function createSpeakingStage({question, attemptId, csrfToken, editable, o
 
   function resetWordColors() {
     liveCursor = 0;
-    for (const span of wordSpans) {
-      span.classList.remove('is-correct', 'is-wrong');
+    issuesBox.hidden = true;
+    issuesBox.replaceChildren();
+    for (const item of wordItems) {
+      item.span.classList.remove('is-correct', 'is-wrong');
+      item.span.textContent = item.tok.display;
+      item.ipaEl.hidden = true;
+      item.ipaEl.classList.remove('is-visible');
+      item.ipaEl.textContent = '';
     }
   }
 
@@ -281,32 +314,119 @@ export function createSpeakingStage({question, attemptId, csrfToken, editable, o
     liveCursor = Math.max(liveCursor, cursor);
   }
 
+  function renderPartialWord(span, displayText, wrongPart) {
+    const idx = wrongPart ? displayText.toLowerCase().lastIndexOf(wrongPart.toLowerCase()) : -1;
+    if (idx === -1) {
+      span.textContent = displayText;
+      span.classList.add('is-wrong');
+      return;
+    }
+    span.replaceChildren();
+    const before = displayText.slice(0, idx);
+    const bad = displayText.slice(idx, idx + wrongPart.length);
+    const after = displayText.slice(idx + wrongPart.length);
+    if (before) {
+      const s = document.createElement('span');
+      s.className = 'sp-part-ok';
+      s.textContent = before;
+      span.append(s);
+    }
+    const b = document.createElement('span');
+    b.className = 'sp-part-bad';
+    b.textContent = bad;
+    span.append(b);
+    if (after) {
+      const s = document.createElement('span');
+      s.className = 'sp-part-ok';
+      s.textContent = after;
+      span.append(s);
+    }
+  }
+
+  function formatWordIpa(w) {
+    if (w.ipa && w.ipa.trim()) {
+      const raw = w.ipa.trim();
+      return raw.startsWith('/') ? raw : `/${raw}/`;
+    }
+    if (Array.isArray(w.phonemes) && w.phonemes.length) {
+      const joined = w.phonemes.map(p => p.ipa || '').filter(Boolean).join('');
+      if (joined) return `/${joined}/`;
+    }
+    return '';
+  }
+
   function applyFinalFeedback(fb, animate = true) {
     if (!fb) return;
+    if (typeof fb.attempts_used === 'number') {
+      attemptsUsed = fb.attempts_used;
+    }
     const th = fb.threshold ?? 75;
     const words = Array.isArray(fb.words) ? fb.words : [];
-    for (let i = 0; i < wordSpans.length; i++) {
-      const span = wordSpans[i];
+    const collectedIssues = Array.isArray(fb.issues_vi) ? [...fb.issues_vi] : [];
+    let wrongIndex = 0;
+
+    for (let i = 0; i < wordItems.length; i++) {
+      const {tok, span, ipaEl} = wordItems[i];
       span.classList.remove('is-correct', 'is-wrong');
+      span.textContent = tok.display;
+      ipaEl.hidden = true;
+      ipaEl.classList.remove('is-visible');
+      ipaEl.textContent = '';
+
       const w = words[i];
       if (!w) continue;
       const isWeak = (w.score !== null && w.score !== undefined && w.score < th)
         || w.error_type === 'Omission'
-        || w.error_type === 'Mispronunciation';
+        || w.error_type === 'Mispronunciation'
+        || Boolean(w.wrong_part);
+
       if (isWeak) {
-        span.classList.add('is-wrong');
+        if (w.wrong_part) {
+          renderPartialWord(span, tok.display, w.wrong_part);
+        } else {
+          span.classList.add('is-wrong');
+        }
+        const ipaText = formatWordIpa(w);
+        if (ipaText) {
+          ipaEl.textContent = ipaText;
+          ipaEl.hidden = false;
+          ipaEl.style.animationDelay = animate ? `${wrongIndex * 140}ms` : '0ms';
+          ipaEl.classList.add('is-visible');
+          wrongIndex += 1;
+        }
+        if (w.issue_vi && !collectedIssues.includes(w.issue_vi)) {
+          collectedIssues.push(w.issue_vi);
+        }
       } else {
         span.classList.add('is-correct');
         if (animate) spawnWordSparkles(span);
       }
     }
+
     const passed = Boolean(fb.correct);
     stage.dataset.mood = passed ? 'happy' : 'sad';
     scoreBadge.hidden = false;
     scoreBadge.textContent = `Điểm phát âm: ${fb.overall_score ?? 0}/100`;
     bubbleText.textContent = fb.feedback_vi || (passed
       ? 'Tuyệt vời! Em phát âm rất rõ ràng và tự tin!'
-      : 'Cố lên em nhé! Hãy xem các từ màu đỏ rồi đọc lại cho bác nghe nào.');
+      : 'Cố lên em nhé! Hãy xem các chữ màu đỏ và phiên âm bên dưới rồi đọc lại nào.');
+
+    issuesBox.replaceChildren();
+    if (collectedIssues.length) {
+      const title = document.createElement('strong');
+      title.textContent = '⚠️ Chú ý lỗi đang mắc:';
+      const ul = document.createElement('ul');
+      for (const issue of collectedIssues.slice(0, 4)) {
+        const li = document.createElement('li');
+        li.textContent = issue;
+        ul.append(li);
+      }
+      issuesBox.append(title, ul);
+      issuesBox.hidden = false;
+    } else {
+      issuesBox.hidden = true;
+    }
+    syncMicButton();
   }
 
   function releaseRec() {
@@ -375,8 +495,7 @@ export function createSpeakingStage({question, attemptId, csrfToken, editable, o
     } finally {
       grading = false;
       stage.classList.remove('is-grading');
-      micBtn.disabled = false;
-      micBtn.textContent = '🎙️ Đọc lại';
+      syncMicButton();
       onGradingChange?.(false);
     }
   }
@@ -451,7 +570,7 @@ export function createSpeakingStage({question, attemptId, csrfToken, editable, o
   }
 
   micBtn.addEventListener('click', () => {
-    if (grading) return;
+    if (grading || attemptsUsed >= MAX_ATTEMPTS) return;
     if (recording) stopAndGrade();
     else startRecording();
   });
