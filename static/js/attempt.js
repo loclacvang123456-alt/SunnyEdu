@@ -1,5 +1,5 @@
 import {createPirateGame} from './pirate-game.js?v=12';
-import {createThreeGame} from './three-games.js?v=2';
+import {createThreeGame} from './three-games.js?v=3';
 import {appendRichText} from './rich-text.js?v=1';
 import {createSpeakingStage} from './speaking-stage.js?v=3';
 
@@ -828,8 +828,6 @@ function renderQuestion(question, editable, gameEnabled, questionIndex = 0, tota
           const optLabel = optionLabels.get(optId);
           if (optLabel) {
             optLabel.classList.add('option--instant-correct');
-            const badge = make('span', '✓ Đúng', 'instant-feedback-badge badge--correct');
-            optLabel.append(badge);
             if (animate) spawnConfetti(optLabel);
           }
         }
@@ -841,8 +839,6 @@ function renderQuestion(question, editable, gameEnabled, questionIndex = 0, tota
               optLabel.classList.add('option--instant-correct');
             } else {
               optLabel.classList.add('option--instant-wrong');
-              const badge = make('span', '✗ Sai', 'instant-feedback-badge badge--wrong');
-              optLabel.append(badge);
               if (animate) triggerShake(optLabel);
             }
           }
@@ -851,8 +847,6 @@ function renderQuestion(question, editable, gameEnabled, questionIndex = 0, tota
           const corrLabel = optionLabels.get(corrId);
           if (corrLabel && !corrLabel.classList.contains('option--instant-correct')) {
             corrLabel.classList.add('option--instant-highlight-target');
-            const badge = make('span', '★ Đáp án đúng', 'instant-feedback-badge badge--correct-target');
-            corrLabel.append(badge);
           }
         }
       }

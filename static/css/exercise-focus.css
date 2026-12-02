@@ -620,8 +620,13 @@ body.exercise-practice-page .practice-heading .pill[data-state="pending"] {
 .three-game-stage-status.is-fail { background: rgba(254, 226, 226, 0.94); color: #7f1d1d; border: 1px solid #dc2626; }
 .three-game-options {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+@media (max-width: 560px) {
+  .three-game-options {
+    grid-template-columns: 1fr;
+  }
 }
 .three-game-opt {
   display: flex; align-items: center; gap: 10px;

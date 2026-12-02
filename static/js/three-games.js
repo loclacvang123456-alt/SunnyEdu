@@ -454,11 +454,18 @@ export async function createThreeGame({
   let selectedId = question.selected_options?.[0] || null;
   let checked = Boolean(question.feedback);
   let busy = false;
+  let autoNextTimer = null;
 
   const actionBar = make('div', 'instant-action-bar');
-  const submitBtn = make('button', 'button primary instant-check-btn', 'Nộp');
-  submitBtn.type = 'button';
-  actionBar.append(submitBtn);
+  const detailBox = make('div', 'instant-detail-box');
+  detailBox.hidden = true;
+
+  function clearAutoNext() {
+    if (autoNextTimer) {
+      clearInterval(autoNextTimer);
+      autoNextTimer = null;
+    }
+  }
 
   function syncSelectionUI() {
     for (const [id, btn] of optionButtons) {
@@ -474,10 +481,21 @@ export async function createThreeGame({
     const optText = make('span', 'three-game-opt-text');
     appendRichText(optText, opt.content);
     btn.append(make('span', 'three-game-opt-key', letter), optText);
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', async () => {
       if (!editable || checked || busy) return;
       selectedId = opt.id;
       syncSelectionUI();
+      busy = true;
+      for (const b of optionButtons.values()) b.disabled = true;
+      try {
+        const fb = await onCheck(selectedId);
+        if (fb) applyResult(fb, true);
+        else {
+          for (const b of optionButtons.values()) b.disabled = false;
+        }
+      } finally {
+        busy = false;
+      }
     });
     optionButtons.set(opt.id, btn);
     optionsGrid.append(btn);
@@ -503,7 +521,7 @@ export async function createThreeGame({
     }
     wrap.append(media);
   }
-  wrap.append(canvasWrap, optionsGrid, actionBar);
+  wrap.append(canvasWrap, optionsGrid, detailBox, actionBar);
 
   // Lazy Three.js renderer (only runs while this question is active)
   let active = false;
@@ -575,14 +593,21 @@ export async function createThreeGame({
       btn.querySelectorAll('.instant-feedback-badge').forEach(b => b.remove());
       if (id === selectedId && fb.correct) {
         btn.classList.add('option--instant-correct');
-        btn.append(make('span', 'instant-feedback-badge badge--correct', '✓ Đúng'));
       } else if (id === selectedId && !fb.correct) {
         btn.classList.add('option--instant-wrong');
-        btn.append(make('span', 'instant-feedback-badge badge--wrong', '✗ Sai'));
       } else if (!fb.correct && correctSet.has(id)) {
         btn.classList.add('option--instant-highlight-target');
-        btn.append(make('span', 'instant-feedback-badge badge--correct-target', '★ Đáp án đúng'));
       }
+    }
+    detailBox.replaceChildren();
+    if (fb.explanation && fb.explanation.trim()) {
+      const exp = make('div', 'instant-explanation-box');
+      const strong = make('strong', '', '💡 Giải thích chi tiết: ');
+      exp.append(strong, document.createTextNode(fb.explanation.trim()));
+      detailBox.append(exp);
+      detailBox.hidden = false;
+    } else {
+      detailBox.hidden = true;
     }
     stageStatus.hidden = false;
     stageStatus.className = `three-game-stage-status ${fb.correct ? 'is-win' : 'is-fail'}`;
@@ -596,12 +621,26 @@ export async function createThreeGame({
       else playWrong?.();
     }
 
+    clearAutoNext();
     actionBar.replaceChildren();
     if (questionIndex < totalQuestions - 1) {
+      const goNext = () => {
+        clearAutoNext();
+        onNext?.();
+      };
       const nextBtn = make('button', 'button primary instant-next-btn', 'Câu tiếp →');
       nextBtn.type = 'button';
-      nextBtn.addEventListener('click', () => onNext?.());
+      nextBtn.addEventListener('click', goNext);
       actionBar.append(nextBtn);
+      if (animate) {
+        let secs = 5;
+        nextBtn.textContent = `Câu tiếp → (${secs}s)`;
+        autoNextTimer = setInterval(() => {
+          secs -= 1;
+          if (secs <= 0) goNext();
+          else nextBtn.textContent = `Câu tiếp → (${secs}s)`;
+        }, 1000);
+      }
     } else if (editable) {
       const finBtn = make('button', 'button primary instant-next-btn', 'Nộp bài');
       finBtn.type = 'button';
@@ -610,25 +649,6 @@ export async function createThreeGame({
     }
   }
 
-  submitBtn.addEventListener('click', async () => {
-    if (!editable || checked || busy) return;
-    if (!selectedId) {
-      stageStatus.hidden = false;
-      stageStatus.className = 'three-game-stage-status is-fail';
-      stageStatus.textContent = 'Em hãy chọn một đáp án trước khi bấm Nộp.';
-      return;
-    }
-    busy = true;
-    submitBtn.disabled = true;
-    try {
-      const fb = await onCheck(selectedId);
-      if (fb) applyResult(fb, true);
-      else submitBtn.disabled = false;
-    } finally {
-      busy = false;
-    }
-  });
-
   if (question.feedback) {
     applyResult(question.feedback, false);
   }
@@ -636,6 +656,7 @@ export async function createThreeGame({
   return {
     element: wrap,
     setActive(isNowActive) {
+      if (!isNowActive) clearAutoNext();
       if (active === isNowActive) return;
       active = isNowActive;
       if (active) mountRenderer();
