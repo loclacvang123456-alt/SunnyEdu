@@ -209,6 +209,44 @@
     --ribbon-fold: #a6caaa;
     color: #315d3b;
   }
+  .ribbon-overdue {
+    --ribbon-bg: #fecaca;
+    --ribbon-fold: #dc2626;
+    color: #991b1b;
+  }
+  .assignment-card.is-overdue .assignment-card-header {
+    background: #fee2e2;
+    color: #7f1d1d;
+  }
+  .assignment-card.is-overdue .assignment-card-header h3 {
+    color: #7f1d1d;
+  }
+  .assignment-card.is-overdue .assignment-header-sub {
+    color: #991b1b;
+  }
+  .assignment-card.is-overdue .assignment-card-body {
+    background: #fff5f5;
+  }
+  .assignment-card.is-overdue .deadline-bar {
+    background: #fecaca;
+    color: #991b1b;
+  }
+  .assignment-overdue-label {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    min-height: 54px;
+    padding: 8px 12px;
+    background: #f1f5f9;
+    color: #b91c1c;
+    font-size: 14px;
+    font-weight: 750;
+    text-align: center;
+    cursor: default;
+    user-select: none;
+  }
   .assignment-body-right {
     display: flex;
     flex-direction: column;
@@ -776,17 +814,18 @@
       <div class="assignment-state-tabs" role="tablist" aria-label="Trạng thái bài tập">
         <button type="button" role="tab" id="assignments-pending-tab" aria-controls="assignment-list-panel" aria-selected="true" tabindex="0" data-assignment-tab="pending">Chưa làm</button>
         <button type="button" role="tab" id="assignments-completed-tab" aria-controls="assignment-list-panel" aria-selected="false" tabindex="-1" data-assignment-tab="completed">Đã làm</button>
+        <button type="button" role="tab" id="assignments-overdue-tab" aria-controls="assignment-list-panel" aria-selected="false" tabindex="-1" data-assignment-tab="overdue">Quá hạn</button>
       </div>
       <div id="assignment-list-panel" role="tabpanel" aria-labelledby="assignments-pending-tab">
     <div class="assignment-list" id="assignment-cards-container">
       {% for item in assignments %}
-      <article class="assignment-card"
+      <article class="assignment-card{% if item.status_code == 'overdue' %} is-overdue{% endif %}"
                data-title="{{ item.title|lower }}"
                data-status="{{ item.status_code }}"
                data-classes="{{ item.class_ids }}"
                data-courses="{{ item.course_ids }}"
                data-due="{{ item.due_timestamp }}"
-               data-created="{{ item.created_timestamp }}"{% if item.status_code == 'completed' or forloop.counter > 10 %} hidden{% endif %}>
+               data-created="{{ item.created_timestamp }}"{% if item.status_code == 'completed' or item.status_code == 'overdue' or forloop.counter > 10 %} hidden{% endif %}>
         <div class="assignment-card-header">
           <div class="assignment-header-title">
           <h3>{{ item.title }}</h3>
@@ -803,7 +842,7 @@
           </div>
           <div class="deadline-bar {% if item.is_due_soon %}is-urgent{% endif %}">
             <span>Hạn nộp: {{ item.due_at|date:"H:i d/m/Y" }}</span>
-            {% if item.late_until and item.is_late %}<span>Có thể nộp muộn đến {{ item.late_until|date:"H:i d/m/Y" }}</span>{% endif %}
+            {% if item.late_until and item.is_late and not item.is_overdue %}<span>Có thể nộp muộn đến {{ item.late_until|date:"H:i d/m/Y" }}</span>{% endif %}
           </div>
         </div>
         <div class="assignment-card-body">
@@ -815,6 +854,8 @@
           <div class="assignment-body-right">
             {% if item.url %}
             <a class="button assignment-action-btn" href="{{ item.url }}">{{ item.action_label|default:"Xem bài" }}</a>
+            {% elif item.status_code == 'overdue' %}
+            <span class="assignment-overdue-label" aria-disabled="true">Đã quá hạn</span>
             {% endif %}
           </div>
         </div>
@@ -1217,7 +1258,7 @@
     let assignmentPage = 1;
     try {
       const saved = JSON.parse(localStorage.getItem(storageKey) || '{}');
-      if (saved.assignmentTab === 'completed') assignmentTab = 'completed';
+      if (saved.assignmentTab === 'completed' || saved.assignmentTab === 'overdue') assignmentTab = saved.assignmentTab;
     } catch (_) { /* Filtering still works when storage is unavailable. */ }
 
     function applyFilters(resetPage = true) {
@@ -1227,10 +1268,15 @@
       const courseId = courseSelect ? courseSelect.value : '';
       const sortBy = sortSelect ? sortSelect.value : 'due_asc';
       const filtered = cards.filter(card => {
-        const isCompleted = card.dataset.status === 'completed';
+        const status = card.dataset.status;
+        const matchesTab = assignmentTab === 'completed'
+          ? status === 'completed'
+          : assignmentTab === 'overdue'
+            ? status === 'overdue'
+            : (status !== 'completed' && status !== 'overdue');
         const classes = (card.dataset.classes || '').split(',').filter(Boolean);
         const courses = (card.dataset.courses || '').split(',').filter(Boolean);
-        return isCompleted === (assignmentTab === 'completed') &&
+        return matchesTab &&
           (!q || (card.dataset.title || '').includes(q)) &&
           (!classId || classes.includes(classId)) && (!courseId || courses.includes(courseId));
       });
@@ -1268,7 +1314,8 @@
       tab.addEventListener('keydown', event => {
         if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
         event.preventDefault();
-        const next = event.key === 'Home' ? 0 : event.key === 'End' ? assignmentTabs.length - 1 : (index + 1) % assignmentTabs.length;
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? assignmentTabs.length - 1 :
+          (index + (event.key === 'ArrowRight' ? 1 : -1) + assignmentTabs.length) % assignmentTabs.length;
         assignmentTabs[next].focus();
         assignmentTab = assignmentTabs[next].dataset.assignmentTab;
         applyFilters();

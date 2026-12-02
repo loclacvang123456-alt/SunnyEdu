@@ -767,7 +767,8 @@ document.addEventListener('DOMContentLoaded', function () {
         try {
           const formData = new FormData(quickForm);
           if (isMerge) formData.set('merge_assign', '1');
-          const res = await fetch(quickForm.action, {
+          const postUrl = quickForm.getAttribute('action') || window.location.pathname;
+          const res = await fetch(postUrl, {
             method: 'POST',
             body: formData,
             credentials: 'same-origin',
@@ -783,7 +784,9 @@ document.addEventListener('DOMContentLoaded', function () {
             window.location.href = payload.redirect_url || '/teacher/assignments/';
             return;
           }
-          const errMsg = payload.error || 'Không thể giao bài tập. Vui lòng thử lại.';
+          const errMsg = payload.error || (res.status === 403
+            ? 'Phiên làm việc hoặc mã bảo mật đã hết hạn. Vui lòng tải lại trang và thử lại.'
+            : `Không thể giao bài tập (mã lỗi ${res.status}). Vui lòng thử lại.`);
           if (window.sunnyDialog?.notice) await window.sunnyDialog.notice(errMsg);
           else alert(errMsg);
         } catch (err) {

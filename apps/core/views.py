@@ -218,12 +218,21 @@ def student_dashboard(request):
     assignments = []
     for r in recipients:
         a = r.assignment
+        eff_due = r.due_at_override or a.due_at
+        eff_cutoff = max(a.late_until, eff_due) if (a.late_until is not None and eff_due is not None) else eff_due
+        is_overdue = bool(eff_cutoff and now > eff_cutoff)
         if r.current_attempt and r.current_attempt.status in ('SUBMITTED', 'GRADED'):
             status_code = 'completed'
             status_label = 'Đã nộp'
             pill_class = 'pill-success'
             action_label = 'Xem kết quả'
             url = reverse('student_assignment_result', args=[a.id])
+        elif is_overdue:
+            status_code = 'overdue'
+            status_label = 'Quá hạn'
+            pill_class = 'pill-danger'
+            action_label = 'Đã quá hạn'
+            url = None
         elif r.current_attempt and r.current_attempt.status == 'IN_PROGRESS':
             status_code = 'in_progress'
             status_label = 'Đang làm'
@@ -246,8 +255,8 @@ def student_dashboard(request):
         course_names = [c.name for c in course_objs]
 
         created_ts = a.opens_at.timestamp() if a.opens_at else (a.created_at.timestamp() if a.created_at else 0)
-        due_ts = a.due_at.timestamp() if a.due_at else 0
-        is_due_soon = bool(a.due_at and (a.due_at - now) <= timedelta(days=1))
+        due_ts = eff_due.timestamp() if eff_due else 0
+        is_due_soon = bool(eff_due and not is_overdue and (eff_due - now) <= timedelta(days=1))
 
         assignments.append({
             'id': str(a.id),
@@ -256,11 +265,12 @@ def student_dashboard(request):
             'status_label': status_label,
             'pill_class': pill_class,
             'action_label': action_label,
-            'due_at': a.due_at,
+            'due_at': eff_due,
             'due_timestamp': due_ts,
             'created_timestamp': created_ts,
             'late_until': a.late_until,
-            'is_late': bool(a.due_at and now > a.due_at),
+            'is_late': bool(eff_due and now > eff_due),
+            'is_overdue': is_overdue,
             'is_due_soon': is_due_soon,
             'url': url,
             'class_ids': class_ids,
