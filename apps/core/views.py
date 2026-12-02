@@ -221,12 +221,18 @@ def student_dashboard(request):
         eff_due = r.due_at_override or a.due_at
         eff_cutoff = max(a.late_until, eff_due) if (a.late_until is not None and eff_due is not None) else eff_due
         is_overdue = bool(eff_cutoff and now > eff_cutoff)
+        can_retake = False
+        retake_url = None
         if r.current_attempt and r.current_attempt.status in ('SUBMITTED', 'GRADED'):
             status_code = 'completed'
             status_label = 'Đã nộp'
             pill_class = 'pill-success'
             action_label = 'Xem kết quả'
             url = reverse('student_assignment_result', args=[a.id])
+            window_open = (not is_overdue) and (a.opens_at is None or now >= a.opens_at)
+            can_retake = window_open and (a.mode == 'PRACTICE' or (r.max_attempts or 1) > r.current_attempt.attempt_no)
+            if can_retake:
+                retake_url = reverse('student_assignment', args=[a.id])
         elif is_overdue:
             status_code = 'overdue'
             status_label = 'Quá hạn'
@@ -272,6 +278,8 @@ def student_dashboard(request):
             'is_late': bool(eff_due and now > eff_due),
             'is_overdue': is_overdue,
             'is_due_soon': is_due_soon,
+            'can_retake': can_retake,
+            'retake_url': retake_url,
             'url': url,
             'class_ids': class_ids,
             'class_names': class_names,

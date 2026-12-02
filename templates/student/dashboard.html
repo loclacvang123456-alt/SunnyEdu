@@ -822,10 +822,11 @@
       <article class="assignment-card{% if item.status_code == 'overdue' %} is-overdue{% endif %}"
                data-title="{{ item.title|lower }}"
                data-status="{{ item.status_code }}"
+               data-can-retake="{{ item.can_retake|yesno:'true,false' }}"
                data-classes="{{ item.class_ids }}"
                data-courses="{{ item.course_ids }}"
                data-due="{{ item.due_timestamp }}"
-               data-created="{{ item.created_timestamp }}"{% if item.status_code == 'completed' or item.status_code == 'overdue' or forloop.counter > 10 %} hidden{% endif %}>
+               data-created="{{ item.created_timestamp }}"{% if item.status_code == 'completed' and not item.can_retake or item.status_code == 'overdue' or forloop.counter > 10 %} hidden{% endif %}>
         <div class="assignment-card-header">
           <div class="assignment-header-title">
           <h3>{{ item.title }}</h3>
@@ -852,7 +853,10 @@
             </div>
           </div>
           <div class="assignment-body-right">
-            {% if item.url %}
+            {% if item.can_retake and item.retake_url %}
+            <form method="post" action="{{ item.retake_url }}" class="retake-action-form" style="margin:0">{% csrf_token %}<button type="submit" class="button assignment-action-btn">Làm lại</button></form>
+            <a class="button assignment-action-btn completed-action-link" href="{{ item.url }}" hidden>{{ item.action_label|default:"Xem kết quả" }}</a>
+            {% elif item.url %}
             <a class="button assignment-action-btn" href="{{ item.url }}">{{ item.action_label|default:"Xem bài" }}</a>
             {% elif item.status_code == 'overdue' %}
             <span class="assignment-overdue-label" aria-disabled="true">Đã quá hạn</span>
@@ -1269,11 +1273,18 @@
       const sortBy = sortSelect ? sortSelect.value : 'due_asc';
       const filtered = cards.filter(card => {
         const status = card.dataset.status;
+        const canRetake = card.dataset.canRetake === 'true';
+        const retakeForm = card.querySelector('.retake-action-form');
+        const completedLink = card.querySelector('.completed-action-link');
+        if (retakeForm && completedLink) {
+          retakeForm.hidden = assignmentTab !== 'pending';
+          completedLink.hidden = assignmentTab === 'pending';
+        }
         const matchesTab = assignmentTab === 'completed'
           ? status === 'completed'
           : assignmentTab === 'overdue'
             ? status === 'overdue'
-            : (status !== 'completed' && status !== 'overdue');
+            : ((status !== 'completed' && status !== 'overdue') || canRetake);
         const classes = (card.dataset.classes || '').split(',').filter(Boolean);
         const courses = (card.dataset.courses || '').split(',').filter(Boolean);
         return matchesTab &&
