@@ -141,8 +141,15 @@
   }
   function showFeedback(data) {
     result.replaceChildren();
-    if (!data.recognition) { add(result, 'p', 'Chưa nhận diện được lời nói. Em hãy ghi lại ở nơi yên tĩnh.'); return; }
+    if (!data.recognition) { add(result, 'p', data.feedback_vi || 'Chưa nhận diện được lời nói. Em hãy ghi lại ở nơi yên tĩnh.'); return; }
     add(result, 'h2', 'Gợi ý phát âm');
+    if (data.overall_score !== undefined && data.overall_score !== null) {
+      const scoreEl = add(result, 'p', `Điểm phát âm: ${data.overall_score}/100`);
+      scoreEl.style.fontWeight = '700';
+    }
+    if (data.feedback_vi) {
+      add(result, 'p', `Nhận xét: ${data.feedback_vi}`);
+    }
     add(result, 'p', 'Từ hoặc âm màu đỏ có thể cần luyện thêm. Giáo viên sẽ đánh giá.');
     const list = document.createElement('ul'); result.append(list);
     const threshold = data.threshold;

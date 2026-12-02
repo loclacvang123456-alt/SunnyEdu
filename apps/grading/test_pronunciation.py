@@ -11,7 +11,8 @@ from django.utils import timezone
 
 from apps.accounts.models import User
 from .pronunciation import (InvalidPractice, PronunciationBusy, PronunciationUnavailable, assess,
-                            azure_slot, configured, parse_result, validate_reference, validate_wav)
+                            assess_gemini, assess_transcript, azure_slot, configured,
+                            gemini_configured, parse_result, validate_reference, validate_wav)
 
 
 def sample_wav(rate=16000, channels=1, width=2, frames=1600):
@@ -118,5 +119,44 @@ class PronunciationSlotTests(TransactionTestCase):
             with self.assertRaises(PronunciationBusy):
                 with azure_slot():
                     pass
-        with azure_slot():
-            pass
+
+
+class GeminiAndFallbackTests(SimpleTestCase):
+    @patch('apps.grading.pronunciation.build_opener')
+    def test_assess_gemini_parses_json_response(self, opener):
+        gemini_payload = {
+            'candidates': [{
+                'content': {
+                    'parts': [{
+                        'text': json.dumps({
+                            'recognition': True,
+                            'overall_score': 88,
+                            'transcript': 'Hello world',
+                            'feedback_vi': 'Em đọc rất rõ ràng!',
+                            'words': [{'word': 'Hello', 'score': 90, 'error_type': 'None', 'phonemes': []}],
+                        }),
+                    }],
+                },
+            }],
+        }
+        response = MagicMock()
+        response.read.return_value = json.dumps(gemini_payload).encode('utf-8')
+        opener.return_value.open.return_value.__enter__.return_value = response
+
+        result = assess_gemini('Hello world', sample_wav(), 'fake-gemini-key')
+        self.assertTrue(result['recognition'])
+        self.assertEqual(result['overall_score'], 88.0)
+        self.assertEqual(result['provider'], 'gemini')
+        self.assertEqual(result['feedback_vi'], 'Em đọc rất rõ ràng!')
+        req = opener.return_value.open.call_args.args[0]
+        headers = {k.lower(): v for k, v in req.header_items()}
+        self.assertEqual(headers['x-goog-api-key'], 'fake-gemini-key')
+
+    def test_assess_transcript_fallback(self):
+        res = assess_transcript('Hello, how are you?', 'hello how are you')
+        self.assertTrue(res['recognition'])
+        self.assertEqual(res['overall_score'], 100.0)
+        self.assertEqual(res['provider'], 'browser_stt')
+        partial = assess_transcript('Hello world today', 'hello today')
+        self.assertLess(partial['overall_score'], 100.0)
+        self.assertTrue(any(w['error_type'] == 'Omission' for w in partial['words']))

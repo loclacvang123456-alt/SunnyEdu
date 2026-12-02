@@ -9,7 +9,8 @@ from django.views.decorators.http import require_GET, require_POST
 
 from apps.accounts.ratelimit import consume
 from .pronunciation import (MAX_AUDIO_BYTES, InvalidPractice, PronunciationBusy,
-                            PronunciationUnavailable, assess, configured, validate_reference, validate_wav)
+                            PronunciationUnavailable, assess, assess_gemini, configured,
+                            gemini_configured, validate_reference, validate_wav)
 
 
 def active_student(request):
@@ -34,8 +35,15 @@ def threshold():
 def practice(request):
     if not active_student(request):
         return redirect('/login/') if not request.user.is_authenticated else JsonResponse({'error': {'code': 'FORBIDDEN'}}, status=403)
-    available = configured(os.environ.get('AZURE_SPEECH_KEY', ''), os.environ.get('AZURE_SPEECH_REGION', ''))
-    return render(request, 'student/speaking_practice.html', {'available': available, 'threshold': threshold(), 'active': 'speaking'})
+    has_gemini = gemini_configured(os.environ.get('GEMINI_API_KEY', ''))
+    has_azure = configured(os.environ.get('AZURE_SPEECH_KEY', ''), os.environ.get('AZURE_SPEECH_REGION', ''))
+    available = has_gemini or has_azure
+    return render(request, 'student/speaking_practice.html', {
+        'available': available,
+        'provider': 'gemini' if has_gemini else 'azure',
+        'threshold': threshold(),
+        'active': 'speaking',
+    })
 
 
 @never_cache
@@ -43,9 +51,12 @@ def practice(request):
 def check(request):
     if not active_student(request):
         return JsonResponse({'error': {'code': 'UNAUTHENTICATED', 'message': 'Hãy đăng nhập để luyện nói.'}}, status=401)
+    gemini_key = os.environ.get('GEMINI_API_KEY', '')
     key = os.environ.get('AZURE_SPEECH_KEY', '')
     region = os.environ.get('AZURE_SPEECH_REGION', '')
-    if not configured(key, region):
+    use_gemini = gemini_configured(gemini_key)
+    use_azure = configured(key, region)
+    if not use_gemini and not use_azure:
         return unavailable()
     try:
         content_length = int(request.META.get('CONTENT_LENGTH', '0'))
@@ -71,7 +82,7 @@ def check(request):
         response['Retry-After'] = str(retry_after)
         return response
     try:
-        result = assess(reference, blob, key, region)
+        result = assess_gemini(reference, blob, gemini_key) if use_gemini else assess(reference, blob, key, region)
     except PronunciationBusy:
         response = JsonResponse({'error': {'code': 'BUSY', 'message': 'Có bạn đang luyện nói. Em hãy thử lại sau.'}}, status=429)
         response['Retry-After'] = '5'

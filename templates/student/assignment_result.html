@@ -582,6 +582,38 @@
               </div>
             {% endif %}
           </div>
+        {% elif q.type == 'AUDIO' %}
+          <div class="compare-box">
+            {% if q.speaking_reference %}
+              <div class="compare-row compare-teacher">
+                <strong>Câu mẫu:</strong> {{ q.speaking_reference }}
+              </div>
+            {% endif %}
+            {% if q.speaking_feedback %}
+              <div class="compare-row compare-student">
+                <strong>Điểm phát âm:</strong> {{ q.speaking_feedback.overall_score|default:"0" }}/100
+                {% if q.speaking_feedback.transcript %}
+                  <div style="margin-top:4px;font-size:13px;color:#475569">Em đã đọc: “{{ q.speaking_feedback.transcript }}”</div>
+                {% endif %}
+              </div>
+              {% if q.speaking_feedback.words %}
+                <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">
+                  {% for w in q.speaking_feedback.words %}
+                    <span style="padding:3px 8px;border-radius:8px;font-size:13px;font-weight:600;background:{% if w.error_type == 'Omission' or w.error_type == 'Mispronunciation' %}#fee2e2;color:#991b1b{% else %}#dcfce7;color:#166534{% endif %}">
+                      {{ w.word }}{% if w.score != None %} ({{ w.score }}){% endif %}
+                    </span>
+                  {% endfor %}
+                </div>
+              {% endif %}
+              {% if q.speaking_feedback.feedback_vi %}
+                <div class="feedback-box {% if q.is_correct %}clean{% endif %}">
+                  <strong>Nhận xét:</strong> {{ q.speaking_feedback.feedback_vi }}
+                </div>
+              {% endif %}
+            {% else %}
+              <div class="compare-row compare-student"><em>(Chưa có bản ghi âm cho câu này)</em></div>
+            {% endif %}
+          </div>
         {% endif %}
 
         {% if q.explanation %}

@@ -55,13 +55,19 @@ def attempt_detail(request, attempt_id):
     assignment = attempt.recipient.assignment
     result = []
     raw_responses = list(
-        attempt.responses.select_related('question__passage', 'practice_shot').prefetch_related('question__options', 'options', 'question__answer_keys')
+        attempt.responses.select_related('question__passage__audio_asset', 'practice_shot').prefetch_related('question__options', 'options', 'question__answer_keys')
     )
     responses = order_attempt_questions(attempt.id, raw_responses, lambda r: r.question)
     themes = assign_game_themes(attempt.id, [r.question for r in responses])
     for index, response in enumerate(responses, start=1):
         question = response.question
         options = list(question.options.all())
+        speaking_reference = ''
+        if question.type == 'AUDIO':
+            speaking_reference = (
+                options[0].content if options
+                else (question.passage.transcript if question.passage_id and question.passage.transcript else question.explanation)
+            )
         if question.type == 'WORD_ORDER':
             correct_words = [option.content for option in options]
             options.sort(key=lambda option: hmac.new(settings.SECRET_KEY.encode(), f'{attempt.id}:{option.id}'.encode(), hashlib.sha256).digest())
@@ -72,7 +78,10 @@ def attempt_detail(request, attempt_id):
                         break
         elif question.type in ('SINGLE_CHOICE', 'MULTIPLE_CHOICE'):
             options.sort(key=lambda option: hmac.new(settings.SECRET_KEY.encode(), f'{attempt.id}:option:{option.id}'.encode(), hashlib.sha256).digest())
-        item = {'response_id': str(response.id), 'question_id': str(question.id), 'position': index, 'type': question.type, 'pirate_game': question.pirate_game, 'game_theme': themes.get(question.id), 'prompt': question.prompt, 'max_points': str(question.max_points), 'passage_text': question.passage.text_body if question.passage_id else '', 'options': [{'id': str(o.id), 'content': o.content} for o in options] if question.type in ('SINGLE_CHOICE', 'MULTIPLE_CHOICE', 'STRESS_CHOICE', 'WORD_ORDER') else [], 'response_revision': response.revision, 'text_answer': response.text_answer, 'selected_options': [str(o.id) for o in response.options.all()], 'ordered_option_ids': response.ordered_option_ids if question.type == 'WORD_ORDER' else [], 'image_url': question.image_url, 'feedback': response.checked_feedback}
+        audio_url = ''
+        if question.passage_id and question.passage.audio_asset_id and question.passage.audio_asset.status == 'READY':
+            audio_url = f'/api/v1/attempts/{attempt.id}/audio/{question.id}/'
+        item = {'response_id': str(response.id), 'question_id': str(question.id), 'position': index, 'type': question.type, 'skill': question.skill, 'pirate_game': question.pirate_game, 'game_theme': themes.get(question.id), 'prompt': question.prompt, 'max_points': str(question.max_points), 'passage_text': question.passage.text_body if question.passage_id else '', 'audio_url': audio_url, 'speaking_reference': speaking_reference, 'options': [{'id': str(o.id), 'content': o.content} for o in options] if question.type in ('SINGLE_CHOICE', 'MULTIPLE_CHOICE', 'STRESS_CHOICE', 'WORD_ORDER') else [], 'response_revision': response.revision, 'text_answer': response.text_answer, 'selected_options': [str(o.id) for o in response.options.all()], 'ordered_option_ids': response.ordered_option_ids if question.type == 'WORD_ORDER' else [], 'image_url': question.image_url, 'feedback': response.checked_feedback}
         try:
             shot = response.practice_shot
         except PracticeShot.DoesNotExist:
@@ -235,3 +244,186 @@ def record_visibility(request, attempt_id):
             attempt.visibility_reviewed_at = None
             attempt.save(update_fields=['visibility_reviewed_at'])
     return JsonResponse({'data': {'recorded': True}})
+
+
+@never_cache
+@require_GET
+def student_audio(request, attempt_id, question_id):
+    from pathlib import Path
+    from django.http import FileResponse
+    if not student_required(request):
+        return error('NOT_FOUND', 'Không tìm thấy âm thanh.', 404)
+    attempt = Attempt.objects.select_related('recipient__assignment').filter(
+        pk=attempt_id, recipient__student=request.user,
+    ).first()
+    if not attempt:
+        return error('NOT_FOUND', 'Không tìm thấy âm thanh.', 404)
+    recipient = attempt.recipient
+    assignment = recipient.assignment
+    if (recipient.state != 'ASSIGNED' or assignment.status != 'PUBLISHED'
+            or not course_access_allowed(assignment.id, request.user)):
+        return error('NOT_FOUND', 'Không tìm thấy âm thanh.', 404)
+    response_obj = Response.objects.select_related('question__passage__audio_asset').filter(
+        attempt=attempt, question_id=question_id,
+    ).first()
+    if not response_obj or not response_obj.question.passage_id or not response_obj.question.passage.audio_asset_id:
+        return error('NOT_FOUND', 'Không tìm thấy âm thanh.', 404)
+    asset = response_obj.question.passage.audio_asset
+    if asset.purpose != 'PROMPT_AUDIO' or asset.status != 'READY':
+        return error('NOT_FOUND', 'Không tìm thấy âm thanh.', 404)
+    root = Path(settings.PRIVATE_MEDIA_ROOT).resolve()
+    path = (root / asset.object_key).resolve()
+    if not path.is_relative_to(root) or not path.is_file():
+        return error('NOT_FOUND', 'Không tìm thấy âm thanh.', 404)
+    try:
+        resp = FileResponse(path.open('rb'), content_type=asset.detected_mime or 'audio/mpeg')
+    except OSError:
+        return error('NOT_FOUND', 'Không tìm thấy âm thanh.', 404)
+    resp['Cache-Control'] = 'private, no-store'
+    resp['X-Content-Type-Options'] = 'nosniff'
+    return resp
+
+
+@never_cache
+@require_POST
+def speak(request, attempt_id, question_id):
+    import os
+    import uuid
+    from decimal import Decimal
+    from pathlib import Path
+    from django.db import transaction
+    from apps.accounts.ratelimit import consume
+    from apps.content.models import Asset
+    from apps.grading.pronunciation import (
+        MAX_AUDIO_BYTES, InvalidPractice, PronunciationBusy, PronunciationUnavailable,
+        assess, assess_gemini, assess_transcript, configured, gemini_configured, validate_wav,
+    )
+    from apps.grading.pronunciation_views import threshold as pronunciation_threshold
+    from .services import check_window
+
+    if not student_required(request):
+        return error('UNAUTHENTICATED', 'Vui lòng đăng nhập.', 401)
+    attempt = Attempt.objects.select_related('recipient__assignment').filter(
+        pk=attempt_id, recipient__student=request.user,
+    ).first()
+    if not attempt:
+        return error('NOT_FOUND', 'Không tìm thấy bài.', 404)
+    recipient = attempt.recipient
+    if (recipient.state != 'ASSIGNED' or recipient.assignment.status != 'PUBLISHED'
+            or recipient.current_attempt_id != attempt.id or attempt.status != 'IN_PROGRESS'
+            or not course_access_allowed(recipient.assignment_id, request.user)):
+        return error('NOT_AVAILABLE', 'Bài này không thể sửa.', 403)
+    try:
+        check_window(recipient)
+    except PermissionDenied:
+        return error('NOT_AVAILABLE', 'Đã hết thời gian làm bài.', 403)
+
+    response_obj = Response.objects.select_related('question__passage').prefetch_related('question__options').filter(
+        attempt=attempt, question_id=question_id,
+    ).first()
+    if not response_obj or response_obj.question.type != 'AUDIO':
+        return error('NOT_FOUND', 'Không tìm thấy câu hỏi nói.', 404)
+
+    retry_after = consume('speaking-attempt', str(request.user.pk), 20, minutes=10)
+    if retry_after:
+        resp = error('RATE_LIMIT', 'Em đã thử nhiều lần. Hãy đợi một chút rồi thử lại.', 429)
+        resp['Retry-After'] = str(retry_after)
+        return resp
+
+    upload = request.FILES.get('audio')
+    blob = None
+    if upload:
+        if upload.size > MAX_AUDIO_BYTES:
+            return error('INVALID_INPUT', 'Bản ghi âm quá lớn (tối đa 15 giây).', 422)
+        blob = upload.read(MAX_AUDIO_BYTES + 1)
+        try:
+            validate_wav(blob)
+        except InvalidPractice:
+            return error('INVALID_INPUT', 'Tệp ghi âm không đúng định dạng WAV 16kHz.', 422)
+
+    transcript = (request.POST.get('transcript') or '').strip()
+    question = response_obj.question
+    options = list(question.options.all())
+    reference = (
+        options[0].content if options
+        else (question.passage.transcript if question.passage_id and question.passage.transcript else question.prompt)
+    ).strip()
+
+    gemini_key = os.environ.get('GEMINI_API_KEY', '')
+    azure_key = os.environ.get('AZURE_SPEECH_KEY', '')
+    azure_region = os.environ.get('AZURE_SPEECH_REGION', '')
+
+    try:
+        if gemini_configured(gemini_key) and blob is not None:
+            result = assess_gemini(reference, blob, gemini_key)
+        elif configured(azure_key, azure_region) and blob is not None:
+            result = assess(reference, blob, azure_key, azure_region)
+            scored = [w['score'] for w in result.get('words', []) if w.get('score') is not None]
+            result['overall_score'] = round(sum(scored) / len(scored), 1) if scored else 0.0
+            result['provider'] = 'azure'
+        elif transcript:
+            result = assess_transcript(reference, transcript)
+        else:
+            return error(
+                'UNAVAILABLE',
+                'Chưa cấu hình GEMINI_API_KEY để chấm phát âm bằng AI. Hãy thêm GEMINI_API_KEY vào tệp .env hoặc dùng trình duyệt Chrome/Edge để chấm nhanh.',
+                503,
+            )
+    except PronunciationBusy:
+        resp = error('BUSY', 'Hệ thống chấm nói đang bận. Em hãy thử lại sau vài giây.', 429)
+        resp['Retry-After'] = '5'
+        return resp
+    except (PronunciationUnavailable, InvalidPractice):
+        if transcript:
+            result = assess_transcript(reference, transcript)
+        else:
+            return error('UNAVAILABLE', 'Không thể kết nối dịch vụ chấm phát âm. Em hãy thử lại nhé.', 503)
+
+    pass_threshold = pronunciation_threshold()
+    overall_score = float(result.get('overall_score') or 0)
+    points = (Decimal(str(overall_score)) / Decimal('100') * question.max_points).quantize(Decimal('0.01'))
+    points = max(Decimal('0'), min(question.max_points, points))
+    feedback = {
+        **result,
+        'reference': reference,
+        'points': str(points),
+        'max_points': str(question.max_points),
+        'correct': overall_score >= pass_threshold,
+        'threshold': pass_threshold,
+    }
+
+    with transaction.atomic():
+        attempt_locked = Attempt.objects.select_for_update().get(pk=attempt.pk)
+        if attempt_locked.status != 'IN_PROGRESS':
+            return error('NOT_AVAILABLE', 'Bài này đã nộp.', 403)
+        resp_locked = Response.objects.select_for_update().get(pk=response_obj.pk)
+        if blob is not None:
+            key_rel = f'response_audio/{uuid.uuid4()}.wav'
+            root = Path(settings.PRIVATE_MEDIA_ROOT).resolve()
+            dest = (root / key_rel).resolve()
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(blob)
+            asset = Asset.objects.create(
+                uploaded_by=request.user,
+                purpose=Asset.Purpose.RESPONSE_AUDIO,
+                object_key=key_rel,
+                original_name='speaking.wav',
+                detected_mime='audio/wav',
+                bytes=len(blob),
+                status=Asset.Status.READY,
+            )
+            resp_locked.audio_asset = asset
+        resp_locked.text_answer = (result.get('transcript') or transcript)[:1000]
+        resp_locked.checked_feedback = feedback
+        resp_locked.revision += 1
+        resp_locked.save(update_fields=['audio_asset', 'text_answer', 'checked_feedback', 'revision', 'updated_at'])
+        attempt_locked.revision += 1
+        attempt_locked.save(update_fields=['revision'])
+
+    return JsonResponse({
+        'data': {
+            'response_revision': resp_locked.revision,
+            'attempt_revision': attempt_locked.revision,
+            'feedback': feedback,
+        },
+    })

@@ -4,9 +4,11 @@ Microsoft REST short-audio contract:
 https://learn.microsoft.com/en-us/azure/ai-services/speech-service/rest-speech-to-text-short
 """
 import base64
+import difflib
 import io
 import json
 import math
+import os
 import re
 import wave
 from contextlib import contextmanager
@@ -161,3 +163,175 @@ def assess(reference, blob, key, region):
         raise
     except (URLError, OSError, UnicodeError, ValueError):
         raise PronunciationUnavailable from None
+
+
+def gemini_configured(api_key):
+    return isinstance(api_key, str) and bool(api_key.strip())
+
+
+def _parse_gemini_json(raw_text):
+    text = (raw_text or '').strip()
+    if text.startswith('```'):
+        text = re.sub(r'^```(?:json)?\s*', '', text)
+        text = re.sub(r'\s*```$', '', text)
+    return json.loads(text)
+
+
+def assess_gemini(reference, blob, api_key, model=None):
+    """Assess English pronunciation using Gemini multimodal audio input."""
+    reference = validate_reference(reference)
+    validate_wav(blob)
+    if not gemini_configured(api_key):
+        raise PronunciationUnavailable
+    model_name = (model or os.environ.get('GEMINI_SPEAKING_MODEL', 'gemini-2.5-flash')).strip()
+    if not re.fullmatch(r'[A-Za-z0-9._-]{2,80}', model_name):
+        raise PronunciationUnavailable
+    endpoint = f'https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent'
+    prompt = (
+        'You are an encouraging English pronunciation teacher for Vietnamese students. '
+        f'Listen carefully to the student audio and compare it against the target sentence: "{reference}". '
+        'Return ONLY valid JSON with this exact schema: '
+        '{"recognition": boolean, "overall_score": number (0-100), "transcript": string, '
+        '"feedback_vi": string (1-2 short encouraging Vietnamese sentences with specific pronunciation tips), '
+        '"words": [{"word": string, "score": number (0-100), '
+        '"error_type": "None"|"Omission"|"Insertion"|"Mispronunciation", '
+        '"phonemes": [{"ipa": string, "score": number (0-100)}]}]}. '
+        'If the audio is silent or unintelligible, set recognition=false, overall_score=0, words=[].'
+    )
+    payload = {
+        'contents': [{
+            'parts': [
+                {'text': prompt},
+                {'inlineData': {'mimeType': 'audio/wav', 'data': base64.b64encode(blob).decode('ascii')}},
+            ],
+        }],
+        'generationConfig': {
+            'temperature': 0.1,
+            'responseMimeType': 'application/json',
+        },
+    }
+    request = Request(
+        endpoint,
+        data=json.dumps(payload, ensure_ascii=True).encode('utf-8'),
+        method='POST',
+        headers={
+            'x-goog-api-key': api_key.strip(),
+            'Content-Type': 'application/json',
+            'Accept': 'application/json',
+        },
+    )
+    try:
+        opener = build_opener(ProxyHandler({}), NoRedirect())
+        with opener.open(request, timeout=25) as response:
+            raw = response.read(1024 * 1024 + 1)
+        if len(raw) > 1024 * 1024:
+            raise PronunciationUnavailable
+        envelope = json.loads(raw.decode('utf-8'))
+        candidates = envelope.get('candidates')
+        if not isinstance(candidates, list) or not candidates:
+            raise PronunciationUnavailable
+        parts = candidates[0].get('content', {}).get('parts', [])
+        text_out = ''.join(p.get('text', '') for p in parts if isinstance(p, dict) and isinstance(p.get('text'), str))
+        parsed = _parse_gemini_json(text_out)
+    except PronunciationUnavailable:
+        raise
+    except (URLError, OSError, UnicodeError, ValueError, KeyError, TypeError):
+        raise PronunciationUnavailable from None
+
+    if not isinstance(parsed, dict):
+        raise PronunciationUnavailable
+    recognition = bool(parsed.get('recognition', False))
+    feedback_vi = str(parsed.get('feedback_vi') or '').strip()[:500]
+    transcript = str(parsed.get('transcript') or '').strip()[:300]
+    if not recognition:
+        return {
+            'recognition': False,
+            'overall_score': 0.0,
+            'transcript': transcript,
+            'feedback_vi': feedback_vi or 'Chưa nghe rõ giọng đọc của em. Hãy nói to và rõ hơn nhé!',
+            'words': [],
+            'provider': 'gemini',
+        }
+    words = []
+    raw_words = parsed.get('words')
+    if isinstance(raw_words, list):
+        for item in raw_words[:50]:
+            if not isinstance(item, dict) or not isinstance(item.get('word'), str):
+                continue
+            error_type = item.get('error_type', 'None')
+            if error_type not in ('None', 'Omission', 'Insertion', 'Mispronunciation'):
+                error_type = 'None'
+            phonemes = []
+            raw_phones = item.get('phonemes')
+            if isinstance(raw_phones, list):
+                for phone in raw_phones[:20]:
+                    if isinstance(phone, dict) and isinstance(phone.get('ipa'), str):
+                        phonemes.append({'ipa': phone['ipa'][:20], 'score': _score(phone.get('score'))})
+            words.append({
+                'word': item['word'][:200],
+                'score': _score(item.get('score')),
+                'error_type': error_type,
+                'phonemes': phonemes,
+            })
+    overall = _score(parsed.get('overall_score'))
+    if overall is None:
+        scored = [w['score'] for w in words if w['score'] is not None]
+        overall = round(sum(scored) / len(scored), 1) if scored else 0.0
+    return {
+        'recognition': True,
+        'overall_score': overall,
+        'transcript': transcript,
+        'feedback_vi': feedback_vi,
+        'words': words,
+        'provider': 'gemini',
+    }
+
+
+def _norm_words(text):
+    return re.findall(r"[a-zA-Z']+", (text or '').lower())
+
+
+def assess_transcript(reference, transcript):
+    """Lightweight word-matching fallback using browser SpeechRecognition transcript."""
+    reference = validate_reference(reference)
+    ref_display = re.findall(r"[A-Za-z']+", reference)
+    ref_norm = [w.lower() for w in ref_display]
+    spoken_norm = _norm_words(transcript)
+    if not spoken_norm:
+        return {
+            'recognition': False,
+            'overall_score': 0.0,
+            'transcript': '',
+            'feedback_vi': 'Chưa nhận diện được giọng đọc. Em hãy nói rõ hơn vào micro nhé!',
+            'words': [],
+            'provider': 'browser_stt',
+        }
+    matcher = difflib.SequenceMatcher(None, ref_norm, spoken_norm)
+    words = []
+    matched_count = 0
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == 'equal':
+            for idx in range(i1, i2):
+                matched_count += 1
+                words.append({'word': ref_display[idx], 'score': 95.0, 'error_type': 'None', 'phonemes': []})
+        elif tag == 'replace':
+            for idx in range(i1, i2):
+                words.append({'word': ref_display[idx], 'score': 45.0, 'error_type': 'Mispronunciation', 'phonemes': []})
+        elif tag == 'delete':
+            for idx in range(i1, i2):
+                words.append({'word': ref_display[idx], 'score': 0.0, 'error_type': 'Omission', 'phonemes': []})
+    overall = round((matched_count / len(ref_norm)) * 100, 1) if ref_norm else 0.0
+    if overall >= 85:
+        fb = 'Em đọc rất tốt và rõ ràng! (Chấm nhanh qua trình duyệt)'
+    elif overall >= 60:
+        fb = 'Khá tốt! Em hãy luyện đọc rõ thêm các từ màu đỏ nhé. (Chấm nhanh qua trình duyệt)'
+    else:
+        fb = 'Em hãy nghe mẫu lại và đọc chậm, rõ từng từ nhé! (Chấm nhanh qua trình duyệt)'
+    return {
+        'recognition': True,
+        'overall_score': overall,
+        'transcript': (transcript or '').strip()[:300],
+        'feedback_vi': fb,
+        'words': words,
+        'provider': 'browser_stt',
+    }

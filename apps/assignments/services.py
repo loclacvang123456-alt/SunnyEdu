@@ -280,6 +280,10 @@ def auto_grade(response):
         student_answer = response.text_answer or ''
         res = grade_word_form(student_answer, standard_answer, q.max_points)
         return res['points'], json.dumps(res, default=str)
+    if q.type == 'AUDIO' and isinstance(response.checked_feedback, dict) and 'points' in response.checked_feedback:
+        pts = Decimal(str(response.checked_feedback['points']))
+        pts = max(Decimal('0'), min(q.max_points, pts))
+        return pts, json.dumps(response.checked_feedback, ensure_ascii=False)
     return None
 
 

@@ -16,3 +16,4 @@ sqlparse==0.6.1
 tzdata==2026.6
 gunicorn==23.0.0
 whitenoise==6.9.0
+edge-tts==7.4.2
