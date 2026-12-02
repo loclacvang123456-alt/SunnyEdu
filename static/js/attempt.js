@@ -1,5 +1,5 @@
 import {createPirateGame} from './pirate-game.js?v=12';
-import {createThreeGame} from './three-games.js?v=3';
+import {createThreeGame} from './three-games.js?v=4';
 import {appendRichText} from './rich-text.js?v=1';
 import {createSpeakingStage} from './speaking-stage.js?v=3';
 
@@ -330,20 +330,20 @@ function showFeedback(state, fb, animate = false) {
           panels[state.questionIndex + 1]?.scrollIntoView({behavior: 'smooth', block: 'center'});
         }
       };
-      const nextBtn = make('button', 'Câu tiếp →', 'button primary instant-next-btn');
+      const nextBtn = make('button', 'Câu tiếp', 'button primary instant-next-btn');
       nextBtn.type = 'button';
       nextBtn.addEventListener('click', goNext);
       state.actionBar.append(nextBtn);
       if (animate) {
         if (autoNextInterval) clearInterval(autoNextInterval);
         let secs = 5;
-        nextBtn.textContent = `Câu tiếp → (${secs}s)`;
+        nextBtn.textContent = `Câu tiếp ${secs}`;
         autoNextInterval = setInterval(() => {
           secs -= 1;
           if (secs <= 0) {
             goNext();
           } else {
-            nextBtn.textContent = `Câu tiếp → (${secs}s)`;
+            nextBtn.textContent = `Câu tiếp ${secs}`;
           }
         }, 1000);
       }

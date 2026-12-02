@@ -628,17 +628,17 @@ export async function createThreeGame({
         clearAutoNext();
         onNext?.();
       };
-      const nextBtn = make('button', 'button primary instant-next-btn', 'Câu tiếp →');
+      const nextBtn = make('button', 'button primary instant-next-btn', 'Câu tiếp');
       nextBtn.type = 'button';
       nextBtn.addEventListener('click', goNext);
       actionBar.append(nextBtn);
       if (animate) {
         let secs = 5;
-        nextBtn.textContent = `Câu tiếp → (${secs}s)`;
+        nextBtn.textContent = `Câu tiếp ${secs}`;
         autoNextTimer = setInterval(() => {
           secs -= 1;
           if (secs <= 0) goNext();
-          else nextBtn.textContent = `Câu tiếp → (${secs}s)`;
+          else nextBtn.textContent = `Câu tiếp ${secs}`;
         }, 1000);
       }
     } else if (editable) {
