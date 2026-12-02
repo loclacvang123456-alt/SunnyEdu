@@ -79,7 +79,10 @@ def attempt_detail(request, attempt_id):
         elif question.type in ('SINGLE_CHOICE', 'MULTIPLE_CHOICE'):
             options.sort(key=lambda option: hmac.new(settings.SECRET_KEY.encode(), f'{attempt.id}:option:{option.id}'.encode(), hashlib.sha256).digest())
         audio_url = ''
-        if question.passage_id and question.passage.audio_asset_id and question.passage.audio_asset.status == 'READY':
+        if question.passage_id and (
+            (question.passage.audio_asset_id and question.passage.audio_asset.status == 'READY')
+            or (question.skill == 'LISTENING' and (question.passage.transcript or '').strip())
+        ):
             audio_url = f'/api/v1/attempts/{attempt.id}/audio/{question.id}/'
         item = {'response_id': str(response.id), 'question_id': str(question.id), 'position': index, 'type': question.type, 'skill': question.skill, 'pirate_game': question.pirate_game, 'game_theme': themes.get(question.id), 'prompt': question.prompt, 'max_points': str(question.max_points), 'passage_text': question.passage.text_body if question.passage_id else '', 'audio_url': audio_url, 'speaking_reference': speaking_reference, 'options': [{'id': str(o.id), 'content': o.content} for o in options] if question.type in ('SINGLE_CHOICE', 'MULTIPLE_CHOICE', 'STRESS_CHOICE', 'WORD_ORDER') else [], 'response_revision': response.revision, 'text_answer': response.text_answer, 'selected_options': [str(o.id) for o in response.options.all()], 'ordered_option_ids': response.ordered_option_ids if question.type == 'WORD_ORDER' else [], 'image_url': question.image_url, 'feedback': response.checked_feedback}
         try:
@@ -249,6 +252,7 @@ def record_visibility(request, attempt_id):
 @never_cache
 @require_GET
 def student_audio(request, attempt_id, question_id):
+    import re
     from pathlib import Path
     from django.http import FileResponse, HttpResponse
     if not student_required(request):
@@ -263,19 +267,56 @@ def student_audio(request, attempt_id, question_id):
     if (recipient.state != 'ASSIGNED' or assignment.status != 'PUBLISHED'
             or not course_access_allowed(assignment.id, request.user)):
         return error('NOT_FOUND', 'Không tìm thấy âm thanh.', 404)
-    response_obj = Response.objects.select_related('question__passage__audio_asset').filter(
+    response_obj = Response.objects.select_related(
+        'question__passage__audio_asset', 'question__version__exam__created_by',
+    ).filter(
         attempt=attempt, question_id=question_id,
     ).first()
-    if not response_obj or not response_obj.question.passage_id or not response_obj.question.passage.audio_asset_id:
+    if not response_obj or not response_obj.question.passage_id:
         return error('NOT_FOUND', 'Không tìm thấy âm thanh.', 404)
-    asset = response_obj.question.passage.audio_asset
-    if asset.purpose != 'PROMPT_AUDIO' or asset.status != 'READY':
+    passage = response_obj.question.passage
+    asset = passage.audio_asset if passage.audio_asset_id else None
+
+    # One-time backfill into DB for older/SQL-seeded passages missing audio_blob; never regenerates once stored in DB.
+    if (not asset or asset.status != 'READY' or not asset.audio_blob) and (passage.transcript or '').strip():
+        from apps.content.tts_service import ensure_prompt_audio
+        try:
+            asset = ensure_prompt_audio(response_obj.question.version.exam.created_by, passage.transcript)
+            if passage.audio_asset_id != asset.id:
+                passage.audio_asset = asset
+                passage.save(update_fields=['audio_asset', 'updated_at'])
+        except Exception:
+            pass
+
+    if not asset or asset.purpose != 'PROMPT_AUDIO' or asset.status != 'READY':
         return error('NOT_FOUND', 'Không tìm thấy âm thanh.', 404)
+
     if asset.audio_blob:
-        resp = HttpResponse(bytes(asset.audio_blob), content_type=asset.detected_mime or 'audio/wav')
+        data = bytes(asset.audio_blob)
+        total = len(data)
+        content_type = asset.detected_mime or 'audio/wav'
+        range_header = request.META.get('HTTP_RANGE', '').strip()
+        match = re.match(r'^bytes=(\d*)-(\d*)$', range_header)
+        if match:
+            start = int(match.group(1)) if match.group(1) else 0
+            end = int(match.group(2)) if match.group(2) else total - 1
+            end = min(end, total - 1)
+            if start > end or start >= total:
+                resp = HttpResponse(status=416)
+                resp['Content-Range'] = f'bytes */{total}'
+                return resp
+            chunk = data[start:end + 1]
+            resp = HttpResponse(chunk, status=206, content_type=content_type)
+            resp['Content-Range'] = f'bytes {start}-{end}/{total}'
+            resp['Content-Length'] = str(len(chunk))
+        else:
+            resp = HttpResponse(data, content_type=content_type)
+            resp['Content-Length'] = str(total)
+        resp['Accept-Ranges'] = 'bytes'
         resp['Cache-Control'] = 'private, max-age=3600'
         resp['X-Content-Type-Options'] = 'nosniff'
         return resp
+
     root = Path(settings.PRIVATE_MEDIA_ROOT).resolve()
     path = (root / asset.object_key).resolve()
     if not path.is_relative_to(root) or not path.is_file():

@@ -122,6 +122,18 @@
 
 ---
 
+### 2.4B. Đánh giá chi tiết Học sinh (Điểm mạnh & Điểm yếu)
+![Đánh giá chi tiết Học sinh](screenshots/annotated/18_teacher_student_evaluation.png)
+
+* **Số [1] - Thanh tổng kết học tập & cảnh báo Cheat:** Xem nhanh Điểm trung bình, số bài đã làm/thiếu và số lần cảnh báo gian lận.
+* **Số [2] - 6 thẻ phân tích chi tiết:** Bấm từng thẻ để xem: Lỗi hay sai, Chủ đề Mạnh/Yếu, Dạng câu hỏi, Tất cả bài tập & Cheat, Xếp hạng.
+* **Số [3] - Ô "Lọc chủ đề...":** Gõ tên chủ đề (VD: Các thì, So sánh) để tìm nhanh phần kiến thức cần xem.
+* **Số [4] - Cột "Chủ đề kiến thức" & "Phân loại":** Tự động đánh dấu "Điểm yếu" (dưới 75%) hoặc "Điểm mạnh" (từ 75% trở lên).
+* **Số [5] - Cột "Đúng / Tổng câu" (Chữ xanh):** Bấm vào số màu xanh (VD: `0/4`) để mở xem chi tiết từng câu học sinh làm sai.
+* **Số [6] - Cột "Bài tương tự cần ôn":** Hệ thống gợi ý sẵn bài tập cùng chủ đề để thầy cô bấm giao thêm cho em ôn lại.
+
+---
+
 ### 2.5. Quản lý Khóa học
 ![Quản lý Khóa học](screenshots/annotated/11_teacher_courses.png)
 
