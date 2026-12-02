@@ -157,10 +157,10 @@ class Command(BaseCommand):
             self._set_speaking_reference(q4, clips['S2'])
 
             assignment, _ = Assignment.objects.update_or_create(
-                title=EXAM_TITLE,
-                version=version,
+                code='LS-DEMO1',
                 defaults={
-                    'owner': owner,
+                    'title': EXAM_TITLE,
+                    'version': version,
                     'status': 'PUBLISHED',
                     'mode': 'PRACTICE',
                     'instant_feedback': True,
@@ -168,6 +168,7 @@ class Command(BaseCommand):
                     'opens_at': now - timedelta(minutes=5),
                     'due_at': now + timedelta(days=30),
                     'late_until': now + timedelta(days=30),
+                    'published_at': now,
                     'time_limit_minutes': 30,
                 },
             )

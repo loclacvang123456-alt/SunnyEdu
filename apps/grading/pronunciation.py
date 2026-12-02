@@ -183,7 +183,7 @@ def assess_gemini(reference, blob, api_key, model=None):
     validate_wav(blob)
     if not gemini_configured(api_key):
         raise PronunciationUnavailable
-    model_name = (model or os.environ.get('GEMINI_SPEAKING_MODEL', 'gemini-2.5-flash')).strip()
+    model_name = (model or os.environ.get('GEMINI_SPEAKING_MODEL', 'gemini-3.5-flash-lite')).strip()
     if not re.fullmatch(r'[A-Za-z0-9._-]{2,80}', model_name):
         raise PronunciationUnavailable
     endpoint = f'https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent'

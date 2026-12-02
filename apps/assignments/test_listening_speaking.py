@@ -71,7 +71,7 @@ class ListeningSpeakingAssignmentTests(TestCase):
         QuestionOption.objects.create(question=self.q_speak, key='A', position=1, content='Hello world.')
 
         self.assignment = Assignment.objects.create(
-            title='LS Demo', owner=self.owner, version=self.version, status='PUBLISHED',
+            title='LS Demo', code='LSDEMO01', version=self.version, status='PUBLISHED',
             mode='PRACTICE', instant_feedback=True,
             opens_at=now - timedelta(minutes=5), due_at=now + timedelta(days=1), late_until=now + timedelta(days=1),
         )
