@@ -1,0 +1,406 @@
+/* Thomas Edison Telephone Speaking Stage — minimal, big bold words, rigged SVG character */
+.edison-stage {
+  position: relative;
+  overflow: hidden;
+  border-radius: 22px;
+  padding: clamp(20px, 3.5vw, 36px) clamp(18px, 3vw, 32px) clamp(24px, 4vw, 38px);
+  background:
+    radial-gradient(circle at 22% 18%, rgba(254, 240, 138, 0.55) 0%, rgba(254, 240, 138, 0) 44%),
+    radial-gradient(circle at 82% 24%, rgba(253, 186, 116, 0.32) 0%, rgba(253, 186, 116, 0) 42%),
+    linear-gradient(160deg, #fffbeb 0%, #fef3c7 48%, #fde68a 100%);
+  border: 1px solid #f5d08a;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.8), 0 14px 36px rgba(146, 64, 14, 0.12);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: clamp(18px, 3vw, 28px);
+}
+
+.edison-stage::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image:
+    radial-gradient(rgba(180, 83, 9, 0.06) 1.5px, transparent 1.5px);
+  background-size: 22px 22px;
+  pointer-events: none;
+}
+
+.edison-stage.is-grading {
+  pointer-events: none;
+  user-select: none;
+}
+
+/* Top row: Rigged Edison character + Speech Bubble */
+.edison-hero {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  max-width: 720px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(14px, 2.5vw, 26px);
+  flex-wrap: wrap;
+}
+
+.edison-character-wrap {
+  flex: 0 0 auto;
+  width: clamp(150px, 24vw, 210px);
+  height: clamp(165px, 26vw, 225px);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  filter: drop-shadow(0 10px 16px rgba(120, 53, 15, 0.18));
+}
+
+.edison-svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+/* Speech Bubble Chat */
+.edison-bubble {
+  position: relative;
+  flex: 1 1 260px;
+  max-width: 440px;
+  background: #ffffff;
+  border: 2px solid #f59e0b;
+  border-radius: 20px;
+  padding: 16px 20px;
+  box-shadow: 0 10px 24px rgba(146, 64, 14, 0.12);
+  color: #1e293b;
+  font-size: 16px;
+  line-height: 1.5;
+  font-weight: 600;
+  transition: border-color 0.25s ease, background-color 0.25s ease, transform 0.25s ease;
+}
+
+.edison-bubble::before {
+  content: '';
+  position: absolute;
+  left: -12px;
+  top: 38px;
+  width: 20px;
+  height: 20px;
+  background: #ffffff;
+  border-left: 2px solid #f59e0b;
+  border-bottom: 2px solid #f59e0b;
+  transform: rotate(45deg);
+  transition: border-color 0.25s ease, background-color 0.25s ease;
+}
+
+.edison-bubble-score {
+  display: inline-block;
+  margin-bottom: 6px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 800;
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.edison-stage[data-mood="happy"] .edison-bubble {
+  border-color: #16a34a;
+  background: #f0fdf4;
+}
+.edison-stage[data-mood="happy"] .edison-bubble::before {
+  border-color: #16a34a;
+  background: #f0fdf4;
+}
+.edison-stage[data-mood="happy"] .edison-bubble-score {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.edison-stage[data-mood="sad"] .edison-bubble {
+  border-color: #dc2626;
+  background: #fef2f2;
+}
+.edison-stage[data-mood="sad"] .edison-bubble::before {
+  border-color: #dc2626;
+  background: #fef2f2;
+}
+.edison-stage[data-mood="sad"] .edison-bubble-score {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+@media (max-width: 600px) {
+  .edison-bubble::before {
+    left: 50%;
+    top: -11px;
+    margin-left: -10px;
+    transform: rotate(135deg);
+  }
+}
+
+/* Frameless BIG BOLD Sentence */
+.sp-sentence {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  max-width: 780px;
+  margin: 4px 0;
+  padding: 6px 8px;
+  text-align: center;
+  font-size: clamp(28px, 4.4vw, 46px);
+  font-weight: 850;
+  line-height: 1.42;
+  letter-spacing: -0.01em;
+  color: #1e293b;
+  text-shadow: 0 2px 0 rgba(255, 255, 255, 0.75);
+}
+
+.sp-word {
+  position: relative;
+  display: inline-block;
+  margin: 0 0.14em;
+  color: #1e293b;
+  transition: color 0.18s ease, transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.sp-word.is-correct {
+  color: #16a34a;
+  animation: spWordPop 0.42s cubic-bezier(0.22, 1.35, 0.36, 1);
+}
+
+.sp-word.is-wrong {
+  color: #dc2626;
+  animation: spWordShake 0.38s ease;
+}
+
+@keyframes spWordPop {
+  0% { transform: scale(1); }
+  45% { transform: scale(1.22) translateY(-4px); }
+  100% { transform: scale(1); }
+}
+
+@keyframes spWordShake {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-5px); }
+  55% { transform: translateX(5px); }
+  80% { transform: translateX(-3px); }
+}
+
+/* Sparkle VFX burst on each correct word */
+.sp-sparkle {
+  position: absolute;
+  left: 50%;
+  top: 40%;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  pointer-events: none;
+  z-index: 10;
+  animation: spSparkleBurst 0.65s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes spSparkleBurst {
+  0% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(0.4);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy))) scale(1.15);
+  }
+}
+
+/* Single Centered Record / Stop-and-Grade Button */
+.sp-mic-btn {
+  position: relative;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-width: 220px;
+  min-height: 60px;
+  padding: 14px 30px;
+  border: 0;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
+  color: #ffffff;
+  font-size: 19px;
+  font-weight: 800;
+  cursor: pointer;
+  box-shadow: 0 10px 24px rgba(37, 99, 235, 0.32);
+  transition: transform 0.15s ease, box-shadow 0.2s ease, background 0.2s ease;
+}
+
+.sp-mic-btn:hover:not(:disabled) {
+  transform: translateY(-2px);
+  box-shadow: 0 14px 28px rgba(37, 99, 235, 0.38);
+}
+
+.sp-mic-btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.sp-mic-btn.is-recording {
+  background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%);
+  box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.55);
+  animation: spMicPulse 1.25s infinite;
+}
+
+.sp-mic-btn:disabled {
+  opacity: 0.72;
+  cursor: not-allowed;
+  animation: none;
+}
+
+@keyframes spMicPulse {
+  0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.55); }
+  70% { box-shadow: 0 0 0 18px rgba(239, 68, 68, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
+}
+
+/* ===== Rigged Thomas Edison Multi-Part Animations ===== */
+.edison-svg .rig-torso {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+  animation: edisonBreathe 3.2s ease-in-out infinite;
+}
+
+.edison-svg .rig-head {
+  transform-box: fill-box;
+  transform-origin: 50% 85%;
+  transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+  animation: edisonHeadIdle 3.8s ease-in-out infinite;
+}
+
+.edison-svg .rig-right-arm {
+  transform-box: fill-box;
+  transform-origin: 18% 82%;
+  transition: transform 0.35s ease;
+  animation: edisonPhoneIdle 3.2s ease-in-out infinite;
+}
+
+.edison-svg .rig-left-arm {
+  transform-box: fill-box;
+  transform-origin: 80% 20%;
+  transition: transform 0.35s ease;
+}
+
+.edison-svg .rig-eyes-normal {
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
+  animation: edisonBlink 4.6s infinite;
+}
+
+.edison-svg .rig-bulb {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+  transition: opacity 0.3s ease, transform 0.35s ease;
+}
+
+.edison-svg .rig-soundwaves {
+  opacity: 0;
+  transition: opacity 0.25s ease;
+}
+
+/* Face expression visibility */
+.edison-svg .face-happy,
+.edison-svg .face-sad,
+.edison-svg .face-listen,
+.edison-svg .bulb-rays {
+  opacity: 0;
+  transition: opacity 0.22s ease;
+}
+
+/* LISTENING mood */
+.edison-stage[data-mood="listening"] .rig-head {
+  animation: edisonHeadListen 1.5s ease-in-out infinite;
+}
+.edison-stage[data-mood="listening"] .rig-right-arm {
+  animation: edisonPhoneListen 1.2s ease-in-out infinite;
+}
+.edison-stage[data-mood="listening"] .rig-soundwaves {
+  opacity: 1;
+  animation: edisonWaves 1s ease-in-out infinite;
+}
+.edison-stage[data-mood="listening"] .face-idle { opacity: 0; }
+.edison-stage[data-mood="listening"] .face-listen { opacity: 1; }
+
+/* GRADING mood */
+.edison-stage[data-mood="grading"] .rig-bulb {
+  animation: edisonBulbThink 0.8s ease-in-out infinite alternate;
+}
+.edison-stage[data-mood="grading"] .rig-head {
+  animation: edisonHeadThink 1.2s ease-in-out infinite;
+}
+
+/* HAPPY mood */
+.edison-stage[data-mood="happy"] .face-idle,
+.edison-stage[data-mood="happy"] .rig-eyes-normal { opacity: 0; }
+.edison-stage[data-mood="happy"] .face-happy,
+.edison-stage[data-mood="happy"] .bulb-rays { opacity: 1; }
+.edison-stage[data-mood="happy"] .rig-head {
+  animation: edisonHappyNod 0.9s ease-in-out 2;
+}
+.edison-stage[data-mood="happy"] .rig-left-arm {
+  transform: rotate(-28deg) translateY(-6px);
+}
+.edison-stage[data-mood="happy"] .rig-bulb {
+  transform: scale(1.16);
+}
+
+/* SAD mood */
+.edison-stage[data-mood="sad"] .face-idle { opacity: 0; }
+.edison-stage[data-mood="sad"] .face-sad { opacity: 1; }
+.edison-stage[data-mood="sad"] .rig-head {
+  animation: none;
+  transform: rotate(-6deg) translateY(5px);
+}
+.edison-stage[data-mood="sad"] .rig-right-arm {
+  animation: none;
+  transform: rotate(8deg) translateY(4px);
+}
+.edison-stage[data-mood="sad"] .rig-bulb {
+  opacity: 0.4;
+  transform: scale(0.92);
+}
+
+@keyframes edisonBreathe {
+  0%, 100% { transform: scaleY(1); }
+  50% { transform: scaleY(1.022); }
+}
+@keyframes edisonHeadIdle {
+  0%, 100% { transform: rotate(0deg); }
+  50% { transform: rotate(2.2deg); }
+}
+@keyframes edisonPhoneIdle {
+  0%, 100% { transform: rotate(0deg); }
+  50% { transform: rotate(-2deg); }
+}
+@keyframes edisonHeadListen {
+  0%, 100% { transform: rotate(5deg) translateX(2px); }
+  50% { transform: rotate(8deg) translateX(3px); }
+}
+@keyframes edisonPhoneListen {
+  0%, 100% { transform: rotate(-5deg) translate(-2px, -2px); }
+  50% { transform: rotate(-8deg) translate(-3px, -4px); }
+}
+@keyframes edisonHeadThink {
+  0%, 100% { transform: rotate(-3deg); }
+  50% { transform: rotate(3deg); }
+}
+@keyframes edisonHappyNod {
+  0%, 100% { transform: translateY(0) rotate(0deg); }
+  45% { transform: translateY(-7px) rotate(3deg); }
+}
+@keyframes edisonBlink {
+  0%, 92%, 100% { transform: scaleY(1); }
+  96% { transform: scaleY(0.1); }
+}
+@keyframes edisonBulbThink {
+  0% { opacity: 0.65; transform: scale(0.96); }
+  100% { opacity: 1; transform: scale(1.1); }
+}
+@keyframes edisonWaves {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 1; }
+}

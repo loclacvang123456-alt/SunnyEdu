@@ -1,6 +1,7 @@
 import {createPirateGame} from './pirate-game.js?v=12';
 import {createThreeGame} from './three-games.js?v=2';
 import {appendRichText} from './rich-text.js?v=1';
+import {createSpeakingStage} from './speaking-stage.js?v=1';
 
 const root = document.querySelector('#exercise');
 const form = document.querySelector('#exercise-form');
@@ -589,7 +590,7 @@ function renderQuestion(question, editable, gameEnabled, questionIndex = 0, tota
   panel.dataset.gameQuestion = String(gameQuestion);
   const field = make('fieldset');
   field.disabled = !editable;
-  if (!gameQuestion && !threeQuestion) {
+  if (!gameQuestion && !threeQuestion && question.type !== 'AUDIO') {
     const legend = make('legend');
     const promptText = question.type === 'STRESS_CHOICE' ? 'Chọn trọng âm chính của từ:' : question.prompt;
     legend.append(make('span', `Câu ${question.position}`, 'question-number'), document.createTextNode(' '));
@@ -1244,237 +1245,28 @@ function renderQuestion(question, editable, gameEnabled, questionIndex = 0, tota
     field.append(label, input);
     state.input = input;
   } else if (question.type === 'AUDIO') {
-    const refText = (question.speaking_reference || '').trim();
-    const box = make('div', undefined, 'speaking-question-box');
-    box.style.cssText = 'display:flex;flex-direction:column;gap:12px;margin-top:8px;';
-    if (refText) {
-      const refCard = make('div');
-      refCard.style.cssText = 'padding:14px 16px;background:#fffbeb;border:1px solid #fde68a;border-radius:12px;font-size:18px;font-weight:700;color:#78350f;';
-      refCard.textContent = refText;
-      box.append(refCard);
-    }
-    const listenRow = make('div');
-    listenRow.style.cssText = 'display:flex;align-items:center;gap:10px;flex-wrap:wrap;';
-    if (question.audio_url) {
-      const sampleAudio = document.createElement('audio');
-      sampleAudio.controls = true;
-      sampleAudio.preload = 'metadata';
-      sampleAudio.src = question.audio_url;
-      sampleAudio.style.cssText = 'max-width:340px;height:38px;';
-      const sampleLabel = make('span', '🔊 Nghe mẫu:');
-      sampleLabel.style.cssText = 'font-size:14px;font-weight:600;color:#0369a1;';
-      listenRow.append(sampleLabel, sampleAudio);
-    } else if (refText && window.speechSynthesis) {
-      const listenBtn = make('button', '🔊 Nghe mẫu', 'button secondary');
-      listenBtn.type = 'button';
-      listenBtn.addEventListener('click', () => {
-        const utter = new SpeechSynthesisUtterance(refText);
-        utter.lang = 'en-US';
-        utter.rate = 0.85;
-        speechSynthesis.cancel();
-        speechSynthesis.speak(utter);
-      });
-      listenRow.append(listenBtn);
-    }
-    if (listenRow.childNodes.length) box.append(listenRow);
-
-    const actions = make('div');
-    actions.style.cssText = 'display:flex;gap:10px;flex-wrap:wrap;align-items:center;';
-    const recBtn = make('button', '🎙️ Bắt đầu đọc', 'button primary');
-    recBtn.type = 'button';
-    const stopBtn = make('button', '⏹ Dừng ghi', 'button secondary');
-    stopBtn.type = 'button';
-    stopBtn.disabled = true;
-    const gradeBtn = make('button', '✨ Chấm phát âm', 'button primary');
-    gradeBtn.type = 'button';
-    gradeBtn.disabled = true;
-    const recStatus = make('p');
-    recStatus.style.cssText = 'margin:0;font-size:14px;color:#475569;';
-    recStatus.setAttribute('aria-live', 'polite');
-    const previewAudio = document.createElement('audio');
-    previewAudio.controls = true;
-    previewAudio.hidden = true;
-    previewAudio.style.cssText = 'max-width:360px;';
-    const fbBox = make('div');
-    fbBox.setAttribute('aria-live', 'polite');
-
-    let recCtx = null, recStream = null, recProc = null, recSrc = null, recGain = null;
-    let recChunks = [], recSamples = 0, recTimer = null, wavBlob = null, previewUrl = null;
-    let speechRec = null, liveTranscript = '';
-
-    const encodeWav16k = (inputSamples, sourceRate) => {
-      const outCount = Math.floor(inputSamples.length * 16000 / sourceRate);
-      if (sourceRate < 16000 || outCount < 1) throw new Error('Thiết bị không hỗ trợ ghi âm 16kHz.');
-      const buf = new ArrayBuffer(44 + outCount * 2);
-      const view = new DataView(buf);
-      const wr = (at, txt) => [...txt].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
-      wr(0, 'RIFF'); view.setUint32(4, 36 + outCount * 2, true); wr(8, 'WAVE');
-      wr(12, 'fmt '); view.setUint32(16, 16, true); view.setUint16(20, 1, true);
-      view.setUint16(22, 1, true); view.setUint32(24, 16000, true); view.setUint32(28, 32000, true);
-      view.setUint16(32, 2, true); view.setUint16(34, 16, true); wr(36, 'data'); view.setUint32(40, outCount * 2, true);
-      for (let i = 0; i < outCount; i++) {
-        const b = Math.floor(i * sourceRate / 16000);
-        const e = Math.max(b + 1, Math.floor((i + 1) * sourceRate / 16000));
-        let sum = 0;
-        for (let j = b; j < e; j++) sum += inputSamples[j];
-        const v = Math.max(-1, Math.min(1, sum / (e - b)));
-        view.setInt16(44 + i * 2, v < 0 ? Math.round(v * 32768) : Math.round(v * 32767), true);
-      }
-      return new Blob([buf], {type: 'audio/wav'});
-    };
-
-    const releaseRec = () => {
-      clearTimeout(recTimer); recTimer = null;
-      if (speechRec) { try { speechRec.stop(); } catch {} speechRec = null; }
-      if (recProc) { recProc.onaudioprocess = null; recProc.disconnect(); recProc = null; }
-      if (recSrc) { recSrc.disconnect(); recSrc = null; }
-      if (recGain) { recGain.disconnect(); recGain = null; }
-      if (recStream) { recStream.getTracks().forEach(t => t.stop()); recStream = null; }
-      if (recCtx) { recCtx.close().catch(() => {}); recCtx = null; }
-    };
-
-    const stopRec = () => {
-      if (!recCtx) return;
-      const rate = recCtx.sampleRate;
-      const joined = new Float32Array(recSamples);
-      let pos = 0;
-      for (const ch of recChunks) { joined.set(ch, pos); pos += ch.length; }
-      releaseRec(); recChunks = []; recSamples = 0;
-      recBtn.disabled = false; stopBtn.disabled = true;
-      try {
-        wavBlob = encodeWav16k(joined, rate);
-        if (previewUrl) URL.revokeObjectURL(previewUrl);
-        previewUrl = URL.createObjectURL(wavBlob);
-        previewAudio.src = previewUrl;
-        previewAudio.hidden = false;
-        gradeBtn.disabled = false;
-        recBtn.textContent = '🎙️ Ghi lại';
-        recStatus.textContent = 'Đã ghi âm xong! Em bấm "Chấm phát âm" để xem điểm nhé.';
-      } catch (err) {
-        wavBlob = null; gradeBtn.disabled = true;
-        recStatus.textContent = err.message || 'Không thể lưu bản ghi âm.';
-      }
-    };
-
-    const renderSpeakingFeedback = fb => {
-      fbBox.replaceChildren();
-      if (!fb) return;
-      const card = make('div');
-      const ok = Boolean(fb.correct);
-      card.style.cssText = `padding:14px 16px;border-radius:12px;border:1px solid ${ok ? '#86efac' : '#fde68a'};background:${ok ? '#f0fdf4' : '#fffbeb'};display:flex;flex-direction:column;gap:8px;`;
-      const head = make('div');
-      head.style.cssText = 'display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;';
-      const scoreVal = fb.overall_score ?? 0;
-      const badge = make('strong', `🎯 Điểm phát âm: ${scoreVal}/100 (${fb.points ?? 0}/${fb.max_points ?? question.max_points} điểm)`);
-      badge.style.cssText = `font-size:15px;color:${ok ? '#15803d' : '#b45309'};`;
-      const prov = make('span', fb.provider === 'gemini' ? 'Chấm bằng Gemini AI' : (fb.provider === 'azure' ? 'Chấm bằng Azure' : 'Chấm nhanh trình duyệt'));
-      prov.style.cssText = 'font-size:12px;padding:2px 8px;border-radius:999px;background:#e2e8f0;color:#334155;';
-      head.append(badge, prov);
-      card.append(head);
-      if (fb.feedback_vi) {
-        const msg = make('p', fb.feedback_vi);
-        msg.style.cssText = 'margin:0;font-size:14px;color:#1e293b;';
-        card.append(msg);
-      }
-      if (Array.isArray(fb.words) && fb.words.length) {
-        const wordsWrap = make('div');
-        wordsWrap.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;margin-top:4px;';
-        const th = fb.threshold ?? 75;
-        for (const w of fb.words) {
-          const weak = (w.score !== null && w.score < th) || w.error_type === 'Omission' || w.error_type === 'Mispronunciation';
-          const chip = make('span', w.score !== null && w.score !== undefined ? `${w.word} (${w.score})` : w.word);
-          chip.style.cssText = `padding:3px 8px;border-radius:8px;font-size:13px;font-weight:600;background:${weak ? '#fee2e2' : '#dcfce7'};color:${weak ? '#991b1b' : '#166534'};`;
-          wordsWrap.append(chip);
-        }
-        card.append(wordsWrap);
-      }
-      fbBox.append(card);
-    };
-
-    recBtn.addEventListener('click', async () => {
-      if (!navigator.mediaDevices?.getUserMedia || !(window.AudioContext || window.webkitAudioContext)) {
-        recStatus.textContent = 'Trình duyệt chưa hỗ trợ ghi âm micro.';
-        return;
-      }
-      recBtn.disabled = true; gradeBtn.disabled = true; liveTranscript = '';
-      try {
-        recStream = await navigator.mediaDevices.getUserMedia({audio: {channelCount: 1}});
-        recCtx = new (window.AudioContext || window.webkitAudioContext)();
-        if (recCtx.sampleRate < 16000) throw new Error('Thiết bị không hỗ trợ tần số ghi âm 16kHz.');
-        recSrc = recCtx.createMediaStreamSource(recStream);
-        recProc = recCtx.createScriptProcessor(4096, 1, 1);
-        recGain = recCtx.createGain(); recGain.gain.value = 0;
-        recChunks = []; recSamples = 0;
-        recProc.onaudioprocess = ev => {
-          const ch = ev.inputBuffer.getChannelData(0);
-          const rem = Math.max(0, Math.floor(recCtx.sampleRate * 15) - recSamples);
-          const part = ch.slice(0, rem);
-          recChunks.push(part); recSamples += part.length;
-          if (rem <= ch.length) stopRec();
-        };
-        recSrc.connect(recProc); recProc.connect(recGain); recGain.connect(recCtx.destination);
-        await recCtx.resume();
-        const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-        if (SR) {
-          try {
-            speechRec = new SR();
-            speechRec.lang = 'en-US';
-            speechRec.continuous = true;
-            speechRec.interimResults = false;
-            speechRec.onresult = ev => {
-              const parts = [];
-              for (let i = 0; i < ev.results.length; i++) parts.push(ev.results[i][0].transcript);
-              liveTranscript = parts.join(' ').trim();
-            };
-            speechRec.start();
-          } catch {}
-        }
-        stopBtn.disabled = false;
-        recStatus.textContent = '🔴 Đang ghi âm… Em hãy đọc to câu tiếng Anh (tối đa 15 giây).';
-        recTimer = setTimeout(stopRec, 15000);
-      } catch (err) {
-        releaseRec(); recBtn.disabled = false; stopBtn.disabled = true;
-        recStatus.textContent = err.message || 'Không thể mở micro. Em hãy cho phép quyền micro trên trình duyệt.';
-      }
-    });
-    stopBtn.addEventListener('click', stopRec);
-    window.addEventListener('pagehide', releaseRec);
-
-    gradeBtn.addEventListener('click', async () => {
-      if (!wavBlob && !liveTranscript) { recStatus.textContent = 'Em hãy ghi âm trước khi chấm nhé.'; return; }
-      recBtn.disabled = true; gradeBtn.disabled = true;
-      recStatus.textContent = '⏳ Đang chấm phát âm…';
-      const fd = new FormData();
-      if (wavBlob) fd.set('audio', wavBlob, 'speaking.wav');
-      if (liveTranscript) fd.set('transcript', liveTranscript);
-      try {
-        const res = await fetch(`${api}responses/${encodeURIComponent(state.id)}/speak/`, {
-          method: 'POST', credentials: 'same-origin', headers: {'X-CSRFToken': csrf}, body: fd,
-        });
-        const body = await res.json();
-        if (!res.ok) throw new Error(body.error?.message || 'Chưa thể chấm phát âm.');
-        state.revision = body.data.response_revision;
-        attemptRevision = Math.max(attemptRevision, body.data.attempt_revision);
+    const stageCtrl = createSpeakingStage({
+      question,
+      attemptId,
+      csrfToken: csrf,
+      editable,
+      onGraded: data => {
+        state.revision = data.response_revision;
+        attemptRevision = Math.max(attemptRevision, data.attempt_revision);
         root.dataset.revision = String(attemptRevision);
-        state.feedback = body.data.feedback;
-        renderSpeakingFeedback(state.feedback);
-        recStatus.textContent = 'Đã chấm xong! Em có thể ghi lại hoặc bấm Câu tiếp.';
+        state.feedback = data.feedback;
         updateStatus();
-      } catch (err) {
-        recStatus.textContent = err.message || 'Chưa thể chấm phát âm.';
-      } finally {
-        recBtn.disabled = false;
-        gradeBtn.disabled = !wavBlob && !liveTranscript;
-      }
+      },
+      onGradingChange: locked => {
+        previousQuestion.disabled = locked || activeQuestion <= 0;
+        nextQuestion.disabled = locked || activeQuestion >= [...states.values()].length - 1;
+        submitButton.disabled = locked;
+      },
     });
-
-    if (editable) actions.append(recBtn, stopBtn, gradeBtn);
-    box.append(actions, recStatus, previewAudio, fbBox);
-    field.append(box);
-    state.renderFeedback = fb => renderSpeakingFeedback(fb);
+    field.append(stageCtrl.element);
+    state.renderFeedback = fb => stageCtrl.renderFeedback(fb);
     if (question.feedback) {
       state.feedback = question.feedback;
-      renderSpeakingFeedback(question.feedback);
     }
   } else {
     field.append(make('p', 'Dạng câu hỏi chưa được hỗ trợ.'));

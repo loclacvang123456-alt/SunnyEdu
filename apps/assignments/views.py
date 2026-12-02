@@ -277,7 +277,13 @@ def student_audio(request, attempt_id, question_id):
     asset = passage.audio_asset if passage.audio_asset_id else None
     root = Path(settings.PRIVATE_MEDIA_ROOT).resolve()
     path = (root / asset.object_key).resolve() if (asset and asset.purpose == 'PROMPT_AUDIO' and asset.status == 'READY') else None
-    if not path or not path.is_relative_to(root) or not path.is_file():
+    import os
+    needs_gemini_upgrade = bool(
+        os.environ.get('GEMINI_API_KEY', '').strip()
+        and passage.transcript.strip()
+        and (not asset or asset.detected_mime != 'audio/wav')
+    )
+    if needs_gemini_upgrade or not path or not path.is_relative_to(root) or not path.is_file():
         if not passage.transcript.strip():
             return error('NOT_FOUND', 'Không tìm thấy âm thanh.', 404)
         from apps.content.tts_service import ensure_prompt_audio
@@ -288,7 +294,8 @@ def student_audio(request, attempt_id, question_id):
                 passage.save(update_fields=['audio_asset', 'updated_at'])
             path = (root / asset.object_key).resolve()
         except Exception:
-            return error('NOT_FOUND', 'Không thể tạo âm thanh lúc này.', 503)
+            if not path or not path.is_relative_to(root) or not path.is_file():
+                return error('NOT_FOUND', 'Không thể tạo âm thanh lúc này.', 503)
     if not path.is_relative_to(root) or not path.is_file():
         return error('NOT_FOUND', 'Không tìm thấy âm thanh.', 404)
     try:
