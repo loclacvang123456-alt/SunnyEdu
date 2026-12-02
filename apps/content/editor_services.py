@@ -247,8 +247,8 @@ def upsert_passage(owner, version_id, expected_revision, data, passage_id=None, 
         audio = Asset.objects.select_for_update().filter(pk=audio_id, uploaded_by=owner, purpose=Asset.Purpose.PROMPT_AUDIO, status=Asset.Status.READY).first()
         if not audio:
             raise ValidationError("Tệp nghe không tồn tại hoặc chưa READY.")
-    if not text_body and not audio:
-        raise ValidationError("Tài liệu cần nội dung văn bản hoặc tệp nghe.")
+    if not text_body and not audio and not transcript:
+        raise ValidationError("Tài liệu cần nội dung văn bản, lời thoại bài nghe, hoặc tệp nghe.")
     try:
         if passage_id:
             passage = Passage.objects.select_for_update().get(pk=passage_id, version=version)
@@ -296,8 +296,14 @@ def _validate_question_payload(version, data):
         passage = Passage.objects.filter(pk=data["passage_id"], version=version).first()
         if not passage:
             raise ValidationError("Tài liệu không thuộc phiên bản này.")
-    if skill == "LISTENING" and (not passage or not passage.audio_asset or passage.audio_asset.status != Asset.Status.READY):
-        raise ValidationError("Câu Listening cần tài liệu có tệp audio READY.")
+    if skill == "LISTENING" and (
+        not passage
+        or (
+            not (passage.audio_asset and passage.audio_asset.status == Asset.Status.READY)
+            and not (passage.transcript or "").strip()
+        )
+    ):
+        raise ValidationError("Câu Listening cần tệp audio READY hoặc nhập văn bản bài nghe.")
 
     options = []
     answers = []

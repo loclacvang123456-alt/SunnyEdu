@@ -69,6 +69,13 @@
 
 ---
 
+### 1.4. Màn hình Luyện nói tiếng Anh (Cập nhật mới)
+![Luyện nói tiếng Anh](screenshots/annotated/06b_student_speaking.png)
+
+* **Số [1] - Khu vực Luyện nói:** Học sinh nghe phát âm mẫu và đọc theo để máy chấm phát âm tự động.
+
+---
+
 # PHẦN 2: HƯỚNG DẪN DÀNH CHO GIÁO VIÊN
 
 ### 2.1. Đăng nhập Giáo viên - Bước 1

@@ -251,9 +251,9 @@ export function createSpeakingStage({question, attemptId, csrfToken, editable, o
   let recording = false;
   let grading = false;
   let recCtx = null, recStream = null, recProc = null, recSrc = null, recGain = null;
-  let recChunks = [], recSamples = 0, recTimer = null;
+  let recChunks = [], recSamples = 0, recTimer = null, autoSubmitTimer = null;
   let speechRec = null, liveTranscript = '';
-  let liveCursor = 0;
+  let liveCursor = 0, hasSpoken = false, lastVoiceAt = 0;
 
   function resetWordColors() {
     liveCursor = 0;
@@ -312,6 +312,14 @@ export function createSpeakingStage({question, attemptId, csrfToken, editable, o
       }
     }
     liveCursor = Math.max(liveCursor, cursor);
+    hasSpoken = true;
+    lastVoiceAt = Date.now();
+    if (recording && !grading && tokens.length > 0 && liveCursor >= tokens.length && !autoSubmitTimer) {
+      autoSubmitTimer = setTimeout(() => {
+        autoSubmitTimer = null;
+        if (recording && !grading) stopAndGrade();
+      }, 750);
+    }
   }
 
   function renderPartialWord(span, displayText, wrongPart) {
@@ -432,6 +440,8 @@ export function createSpeakingStage({question, attemptId, csrfToken, editable, o
   function releaseRec() {
     clearTimeout(recTimer);
     recTimer = null;
+    clearTimeout(autoSubmitTimer);
+    autoSubmitTimer = null;
     if (speechRec) {
       try { speechRec.onresult = null; speechRec.stop(); } catch {}
       speechRec = null;
@@ -521,12 +531,26 @@ export function createSpeakingStage({question, attemptId, csrfToken, editable, o
       recGain.gain.value = 0;
       recChunks = [];
       recSamples = 0;
+      hasSpoken = false;
+      lastVoiceAt = Date.now();
       recProc.onaudioprocess = ev => {
         const ch = ev.inputBuffer.getChannelData(0);
         const rem = Math.max(0, Math.floor(recCtx.sampleRate * 15) - recSamples);
         const part = ch.slice(0, rem);
         recChunks.push(part);
         recSamples += part.length;
+        // Voice activity & silence detection: auto-stop & grade after 1.6s of silence once spoken
+        let sumSq = 0;
+        for (let i = 0; i < ch.length; i++) sumSq += ch[i] * ch[i];
+        const rms = Math.sqrt(sumSq / Math.max(1, ch.length));
+        const now = Date.now();
+        if (rms > 0.018) {
+          hasSpoken = true;
+          lastVoiceAt = now;
+        } else if (hasSpoken && (now - lastVoiceAt) >= 1600) {
+          stopAndGrade();
+          return;
+        }
         if (rem <= ch.length) stopAndGrade();
       };
       recSrc.connect(recProc);
@@ -555,7 +579,7 @@ export function createSpeakingStage({question, attemptId, csrfToken, editable, o
 
       recording = true;
       stage.dataset.mood = 'listening';
-      bubbleText.textContent = 'Bác đang nghe em đọc đây! Đọc xong em bấm nút lần nữa để chấm nhé.';
+      bubbleText.textContent = 'Bác đang nghe em đọc đây! Đọc xong câu là bác tự chấm luôn nhé.';
       micBtn.disabled = false;
       micBtn.classList.add('is-recording');
       micBtn.textContent = '⏹ Dừng & Chấm';

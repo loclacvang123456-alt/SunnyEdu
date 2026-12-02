@@ -304,7 +304,9 @@ def publish_version(version_id, expected_revision):
     if version.status != ExamVersion.Status.DRAFT or version.revision != expected_revision:
         raise ValidationError('Phiên bản đã thay đổi hoặc không còn là bản nháp.')
     from .auto_tagging import sync_version_and_exercise_auto_tags
+    from .tts_service import generate_version_audio
     sync_version_and_exercise_auto_tags(version)
+    generate_version_audio(version, owner=version.exam.created_by)
     questions = list(version.questions.all().prefetch_related('options', 'answer_keys', 'criteria', 'question_tags__tag', 'passage__audio_asset'))
     if not 1 <= len(questions) <= 100:
         raise ValidationError('Đề cần từ 1 đến 100 câu.')

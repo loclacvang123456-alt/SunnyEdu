@@ -287,9 +287,12 @@ def auto_grade(response):
     return None
 
 
-def instant_feedback_payload(response, points):
+def instant_feedback_payload(response, points, detail_json=''):
     q = response.question
-    payload = {'correct': Decimal(str(points)) >= q.max_points}
+    payload = {
+        'correct': Decimal(str(points)) >= q.max_points,
+        'explanation': (q.explanation or '').strip(),
+    }
     if q.type in ('SINGLE_CHOICE', 'MULTIPLE_CHOICE', 'STRESS_CHOICE'):
         payload['correct_option_ids'] = [str(k.option_id) for k in q.answer_keys.all()]
     elif q.type == 'WORD_ORDER':
@@ -297,6 +300,16 @@ def instant_feedback_payload(response, points):
     elif q.type in ('SENTENCE_TRANSFORM', 'WORD_FORM'):
         options = list(q.options.all())
         payload['correct_answer'] = options[0].content if options else (q.explanation or '')
+        if detail_json:
+            try:
+                parsed = json.loads(detail_json)
+                if isinstance(parsed, dict):
+                    if parsed.get('diff_tokens'):
+                        payload['diff_tokens'] = parsed['diff_tokens']
+                    if parsed.get('feedback'):
+                        payload['feedback_message'] = parsed['feedback']
+            except Exception:
+                pass
     elif q.type == 'MATCH_IMAGE':
         payload['correct_pairs'] = [
             {'image_id': str(i.id), 'word_id': str(i.answer_key.word_id)}
@@ -314,7 +327,7 @@ def check_response(attempt_id, question_id, student, expected_revision, text_ans
     graded = auto_grade(response)
     if graded is None:
         raise ValidationError('Câu này giáo viên sẽ chấm, chưa có đáp án ngay.')
-    payload = instant_feedback_payload(response, graded[0])
+    payload = instant_feedback_payload(response, graded[0], graded[1])
     response.checked_feedback = payload
     response.save(update_fields=['checked_feedback'])
     return response, attempt, payload

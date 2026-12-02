@@ -62,6 +62,7 @@ class Asset(Entity):
     sha256 = models.CharField(max_length=64, null=True, blank=True)
     status = models.CharField(max_length=12, choices=Status.choices, default=Status.UPLOADING)
     expires_at = models.DateTimeField(null=True, blank=True)
+    audio_blob = models.BinaryField(null=True, blank=True)
 
 
 class Passage(Entity):

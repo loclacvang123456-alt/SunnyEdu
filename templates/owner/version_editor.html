@@ -60,20 +60,38 @@
       </svg>
     </a>
     {% if version.status == 'DRAFT' and not publish_issues %}
-      <form method="post" class="inline-form" style="margin:0">
+      <form method="post" id="publish-version-form" class="inline-form" style="margin:0">
         {% csrf_token %}
         <input type="hidden" name="action" value="publish_version">
         <input type="hidden" name="expected_revision" value="{{ version.revision }}">
-        <button type="submit" class="button primary st-action-btn" title="Mở bài ngay" aria-label="Mở bài ngay">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <button type="submit" id="publish-version-btn" class="button primary" title="Tạo đề và tự động tạo toàn bộ file nghe" style="gap:6px">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/>
             <polyline points="22 4 12 14.01 9 11.01"/>
           </svg>
+          <span>Tạo đề</span>
+        </button>
+      </form>
+    {% elif version.status == 'PUBLISHED' and pending_audio_count %}
+      <form method="post" id="generate-audio-form" class="inline-form" style="margin:0">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="generate_audio">
+        <button type="submit" id="generate-audio-btn" class="button primary" title="Tạo file nghe cho toàn bộ đề và lưu vào database" style="gap:6px">
+          <span>🎧 Tạo file nghe ({{ pending_audio_count }})</span>
         </button>
       </form>
     {% endif %}
   </div>
 </header>
+
+<div id="audio-gen-overlay" hidden style="position:fixed;inset:0;z-index:9999;background:rgba(15,23,42,0.62);backdrop-filter:blur(3px);display:flex;align-items:center;justify-content:center;padding:20px">
+  <div style="background:#fff;border-radius:18px;padding:28px 34px;max-width:420px;width:100%;text-align:center;box-shadow:0 20px 50px rgba(0,0,0,0.25)">
+    <div style="width:44px;height:44px;margin:0 auto 14px;border:4px solid #e2e8f0;border-top-color:#2563eb;border-radius:50%;animation:spinAudioGen 0.8s linear infinite"></div>
+    <h3 id="audio-gen-title" style="margin:0 0 6px;font-size:19px;color:#0f172a">Đang tạo đề &amp; đang tạo file nghe...</h3>
+    <p style="margin:0;font-size:14px;color:#475569;line-height:1.5">Hệ thống đang tạo giọng đọc cho toàn bộ đề và lưu vào cơ sở dữ liệu. Vui lòng không đóng trang.</p>
+  </div>
+</div>
+<style>@keyframes spinAudioGen { to { transform: rotate(360deg); } }</style>
 
 {% if version.status == 'ARCHIVED' %}
   <div class="banner-warn">Phiên bản này đã lưu trữ và chỉ được xem.</div>
@@ -167,7 +185,11 @@
                 </div>
                 <div id="qp-audio-wrap" class="card-stack" style="gap:10px" hidden>
                   <div class="field-group" style="margin:0">
-                    <label for="qp-audio-search">Tìm kiếm file nghe</label>
+                    <label for="qp-audio-transcript">Nhập văn bản bài nghe (tự động tạo file nghe &amp; lưu vào database khi bấm Tạo đề)</label>
+                    <textarea id="qp-audio-transcript" rows="4" maxlength="5000" placeholder="Ví dụ: Hello! My name is Lucy. I have a cute brown dog."></textarea>
+                  </div>
+                  <div class="field-group" style="margin:0">
+                    <label for="qp-audio-search">Hoặc tìm kiếm file nghe đã tải</label>
                     <input id="qp-audio-search" type="search" placeholder="🔍 Gõ tên file nghe để tìm nhanh trong kho đã tải..." style="margin-bottom:8px">
                   </div>
                   <div id="qp-audio-library-wrap" class="field-group" style="margin-bottom:10px">
@@ -320,4 +342,4 @@
 
 <script id="editor-bootstrap" type="application/json">{{ editor_json|safe }}</script>
 {% endblock %}
-{% block extra_scripts %}<script type="module" src="{% static 'js/owner_editor.js' %}?v=20261202v1"></script>{% endblock %}
+{% block extra_scripts %}<script type="module" src="{% static 'js/owner_editor.js' %}?v=20261202v2"></script>{% endblock %}

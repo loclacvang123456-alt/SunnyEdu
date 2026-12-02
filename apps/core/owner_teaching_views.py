@@ -238,8 +238,14 @@ def _version_publish_issues(version):
     if not questions:
         issues.append("Đề chưa có câu hỏi nào.")
     for q in questions:
-        if q.skill == "LISTENING" and (not q.passage or not q.passage.audio_asset or q.passage.audio_asset.status != Asset.Status.READY):
-            issues.append(f"Câu {q.position} (Listening) chưa gắn tài liệu audio READY.")
+        if q.skill == "LISTENING" and (
+            not q.passage
+            or (
+                not (q.passage.audio_asset and q.passage.audio_asset.status == Asset.Status.READY)
+                and not (q.passage.transcript or "").strip()
+            )
+        ):
+            issues.append(f"Câu {q.position} (Listening) chưa gắn file nghe hoặc văn bản bài nghe.")
         if not any(t.tag.kind == Tag.Kind.TOPIC and t.tag.skill == q.skill and not t.tag.archived_at for t in q.question_tags.all()):
             issues.append(f"Câu {q.position} chưa có TOPIC tag đúng kỹ năng.")
         if q.type in ("SINGLE_CHOICE", "MULTIPLE_CHOICE"):
@@ -423,7 +429,11 @@ def version_editor(request, exam_id, version_id):
                 messages.success(request, "Đã đổi tên đề.")
             elif action == "publish_version":
                 publish_version(version.id, int(request.POST.get("expected_revision", version.revision)))
-                messages.success(request, f"Đã phát hành phiên bản v{version.number}.")
+                messages.success(request, f"Đã tạo đề và lưu toàn bộ file nghe cho phiên bản v{version.number}.")
+            elif action == "generate_audio":
+                from apps.content.tts_service import generate_version_audio
+                count = generate_version_audio(version, owner=request.user)
+                messages.success(request, f"Đã tạo và lưu {count} file nghe vào cơ sở dữ liệu.")
             elif action == "clone_version":
                 new_v = clone_version(request.user, version.id)
                 messages.success(request, f"Đã tạo bản sửa nháp v{new_v.number}.")
@@ -437,6 +447,11 @@ def version_editor(request, exam_id, version_id):
     total_points = sum((q.max_points for q in questions), 0)
     skills_present = sorted({q.skill for q in questions})
     passages = list(version.passages.select_related("audio_asset").order_by("ref"))
+    pending_audio_count = sum(
+        1 for p in passages
+        if (p.transcript or "").strip()
+        and not (p.audio_asset_id and p.audio_asset.status == Asset.Status.READY and p.audio_asset.audio_blob)
+    )
     assets = list(Asset.objects.filter(uploaded_by=request.user, purpose=Asset.Purpose.PROMPT_AUDIO, status=Asset.Status.READY).order_by("-created_at")[:200])
     topic_tags = list(Tag.objects.filter(kind=Tag.Kind.TOPIC, archived_at__isnull=True).order_by("skill", "name"))
     error_tags = list(Tag.objects.filter(kind=Tag.Kind.ERROR, archived_at__isnull=True).order_by("skill", "name"))
@@ -504,6 +519,7 @@ def version_editor(request, exam_id, version_id):
             total_points=total_points,
             skills_present=skills_present,
             passages=passages,
+            pending_audio_count=pending_audio_count,
             assets=assets,
             topic_tags=topic_tags,
             error_tags=error_tags,

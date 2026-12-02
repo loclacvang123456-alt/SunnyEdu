@@ -87,9 +87,20 @@ function initVersionEditor() {
   const qpTextWrap = document.getElementById("qp-text-wrap");
   const qpText = document.getElementById("qp-text");
   const qpAudioWrap = document.getElementById("qp-audio-wrap");
+  const qpAudioTranscript = document.getElementById("qp-audio-transcript");
   const qpAudioSearch = document.getElementById("qp-audio-search");
   const qpAudioAssetSelect = document.getElementById("qp-audio-asset-select");
   const qpAudioFile = document.getElementById("qp-audio-file");
+
+  const audioGenOverlay = document.getElementById("audio-gen-overlay");
+  for (const formId of ["publish-version-form", "generate-audio-form"]) {
+    const f = document.getElementById(formId);
+    f?.addEventListener("submit", () => {
+      if (audioGenOverlay) audioGenOverlay.hidden = false;
+      const btn = f.querySelector("button[type=submit]");
+      if (btn) btn.disabled = true;
+    });
+  }
 
   const qDiff = document.getElementById("q-diff");
   const qPoints = document.getElementById("q-points");
@@ -587,6 +598,10 @@ function initVersionEditor() {
         const pObj = (state.passages || []).find((p) => p.id === q.passage_id);
         qpText.value = pObj?.text_body || "";
       }
+      if (qpAudioTranscript) {
+        const pObj = q.passage_id ? (state.passages || []).find((p) => p.id === q.passage_id) : null;
+        qpAudioTranscript.value = currentContext === "LISTENING" ? (pObj?.transcript || "") : "";
+      }
       if (deleteQBtn) deleteQBtn.hidden = readonly;
       applyQuestionTypeUI(q.options || [], q.criteria || [], q.match_pairs || []);
     }
@@ -864,6 +879,7 @@ function initVersionEditor() {
     }
 
     // LISTENING
+    const transcriptText = (qpAudioTranscript?.value || "").trim();
     const file = qpAudioFile?.files?.[0];
     if (file) {
       const fd = new FormData();
@@ -876,7 +892,13 @@ function initVersionEditor() {
       }
       const uploaded = upPayload.data;
       state.audio_assets.unshift({ id: uploaded.id, name: uploaded.original_name || file.name, mime: uploaded.detected_mime || file.type });
-      return await createPassage(nextUniqueRef("Audio"), "", uploaded.id, uploaded.original_name || file.name);
+      return await createPassage(nextUniqueRef("Audio"), "", uploaded.id, transcriptText || uploaded.original_name || file.name);
+    }
+
+    if (transcriptText) {
+      const existing = (state.passages || []).find((p) => (p.transcript || "").trim() === transcriptText && !p.text_body);
+      if (existing) return existing.id;
+      return await createPassage(nextUniqueRef("Audio"), "", null, transcriptText);
     }
 
     if (qPassage.value) {
@@ -973,8 +995,8 @@ function initVersionEditor() {
       showFormError("Vui lòng nhập nội dung đoạn văn đọc hiểu hoặc chọn đoạn văn đã có.");
       return;
     }
-    if (currentContext === "LISTENING" && !qPassage.value && !qpAudioAssetSelect?.value && !qpAudioFile?.files?.[0]) {
-      showFormError("Vui lòng chọn file nghe từ kho, chọn bài nghe đã có, hoặc tải tệp nghe mới (MP3/M4A).");
+    if (currentContext === "LISTENING" && !qPassage.value && !qpAudioAssetSelect?.value && !qpAudioFile?.files?.[0] && !(qpAudioTranscript?.value || "").trim()) {
+      showFormError("Vui lòng nhập văn bản bài nghe, chọn file nghe từ kho, hoặc tải tệp nghe mới.");
       return;
     }
 

@@ -79,10 +79,7 @@ def attempt_detail(request, attempt_id):
         elif question.type in ('SINGLE_CHOICE', 'MULTIPLE_CHOICE'):
             options.sort(key=lambda option: hmac.new(settings.SECRET_KEY.encode(), f'{attempt.id}:option:{option.id}'.encode(), hashlib.sha256).digest())
         audio_url = ''
-        if question.passage_id and (
-            (question.passage.audio_asset_id and question.passage.audio_asset.status == 'READY')
-            or (question.skill in ('LISTENING', 'SPEAKING') and question.passage.transcript.strip())
-        ):
+        if question.passage_id and question.passage.audio_asset_id and question.passage.audio_asset.status == 'READY':
             audio_url = f'/api/v1/attempts/{attempt.id}/audio/{question.id}/'
         item = {'response_id': str(response.id), 'question_id': str(question.id), 'position': index, 'type': question.type, 'skill': question.skill, 'pirate_game': question.pirate_game, 'game_theme': themes.get(question.id), 'prompt': question.prompt, 'max_points': str(question.max_points), 'passage_text': question.passage.text_body if question.passage_id else '', 'audio_url': audio_url, 'speaking_reference': speaking_reference, 'options': [{'id': str(o.id), 'content': o.content} for o in options] if question.type in ('SINGLE_CHOICE', 'MULTIPLE_CHOICE', 'STRESS_CHOICE', 'WORD_ORDER') else [], 'response_revision': response.revision, 'text_answer': response.text_answer, 'selected_options': [str(o.id) for o in response.options.all()], 'ordered_option_ids': response.ordered_option_ids if question.type == 'WORD_ORDER' else [], 'image_url': question.image_url, 'feedback': response.checked_feedback}
         try:
@@ -253,7 +250,7 @@ def record_visibility(request, attempt_id):
 @require_GET
 def student_audio(request, attempt_id, question_id):
     from pathlib import Path
-    from django.http import FileResponse
+    from django.http import FileResponse, HttpResponse
     if not student_required(request):
         return error('NOT_FOUND', 'Không tìm thấy âm thanh.', 404)
     attempt = Attempt.objects.select_related('recipient__assignment').filter(
@@ -266,43 +263,28 @@ def student_audio(request, attempt_id, question_id):
     if (recipient.state != 'ASSIGNED' or assignment.status != 'PUBLISHED'
             or not course_access_allowed(assignment.id, request.user)):
         return error('NOT_FOUND', 'Không tìm thấy âm thanh.', 404)
-    response_obj = Response.objects.select_related(
-        'question__passage__audio_asset', 'question__version__exam__created_by',
-    ).filter(
+    response_obj = Response.objects.select_related('question__passage__audio_asset').filter(
         attempt=attempt, question_id=question_id,
     ).first()
-    if not response_obj or not response_obj.question.passage_id:
+    if not response_obj or not response_obj.question.passage_id or not response_obj.question.passage.audio_asset_id:
         return error('NOT_FOUND', 'Không tìm thấy âm thanh.', 404)
-    passage = response_obj.question.passage
-    asset = passage.audio_asset if passage.audio_asset_id else None
+    asset = response_obj.question.passage.audio_asset
+    if asset.purpose != 'PROMPT_AUDIO' or asset.status != 'READY':
+        return error('NOT_FOUND', 'Không tìm thấy âm thanh.', 404)
+    if asset.audio_blob:
+        resp = HttpResponse(bytes(asset.audio_blob), content_type=asset.detected_mime or 'audio/wav')
+        resp['Cache-Control'] = 'private, max-age=3600'
+        resp['X-Content-Type-Options'] = 'nosniff'
+        return resp
     root = Path(settings.PRIVATE_MEDIA_ROOT).resolve()
-    path = (root / asset.object_key).resolve() if (asset and asset.purpose == 'PROMPT_AUDIO' and asset.status == 'READY') else None
-    import os
-    needs_gemini_upgrade = bool(
-        os.environ.get('GEMINI_API_KEY', '').strip()
-        and passage.transcript.strip()
-        and (not asset or asset.detected_mime != 'audio/wav')
-    )
-    if needs_gemini_upgrade or not path or not path.is_relative_to(root) or not path.is_file():
-        if not passage.transcript.strip():
-            return error('NOT_FOUND', 'Không tìm thấy âm thanh.', 404)
-        from apps.content.tts_service import ensure_prompt_audio
-        try:
-            asset = ensure_prompt_audio(response_obj.question.version.exam.created_by, passage.transcript)
-            if passage.audio_asset_id != asset.id:
-                passage.audio_asset = asset
-                passage.save(update_fields=['audio_asset', 'updated_at'])
-            path = (root / asset.object_key).resolve()
-        except Exception:
-            if not path or not path.is_relative_to(root) or not path.is_file():
-                return error('NOT_FOUND', 'Không thể tạo âm thanh lúc này.', 503)
+    path = (root / asset.object_key).resolve()
     if not path.is_relative_to(root) or not path.is_file():
         return error('NOT_FOUND', 'Không tìm thấy âm thanh.', 404)
     try:
         resp = FileResponse(path.open('rb'), content_type=asset.detected_mime or 'audio/mpeg')
     except OSError:
         return error('NOT_FOUND', 'Không tìm thấy âm thanh.', 404)
-    resp['Cache-Control'] = 'private, no-store'
+    resp['Cache-Control'] = 'private, max-age=3600'
     resp['X-Content-Type-Options'] = 'nosniff'
     return resp
 

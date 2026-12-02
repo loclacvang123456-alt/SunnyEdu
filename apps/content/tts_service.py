@@ -1,4 +1,4 @@
-"""Natural human-like TTS generation with local caching (Gemini TTS primary, edge-tts fallback)."""
+"""Natural human-like TTS generation stored directly in PostgreSQL (Asset.audio_blob)."""
 import asyncio
 import base64
 import hashlib
@@ -6,12 +6,11 @@ import io
 import json
 import os
 import re
+import tempfile
 import wave
 from pathlib import Path
 from urllib.error import URLError
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
-
-from django.conf import settings
 
 from .models import Asset
 
@@ -84,20 +83,25 @@ def _synthesize_gemini_wav(text, api_key, model=None, voice=None):
     return _pcm_to_wav(audio_bytes, sample_rate=rate)
 
 
-async def _synthesize_edge(text, target_path, voice, rate):
+async def _synthesize_edge_bytes(text, voice, rate):
     import edge_tts
 
-    communicate = edge_tts.Communicate(text, voice=voice, rate=rate)
-    await communicate.save(str(target_path))
+    with tempfile.NamedTemporaryFile(suffix='.mp3', delete=False) as tmp:
+        tmp_path = Path(tmp.name)
+    try:
+        communicate = edge_tts.Communicate(text, voice=voice, rate=rate)
+        await communicate.save(str(tmp_path))
+        return tmp_path.read_bytes()
+    finally:
+        tmp_path.unlink(missing_ok=True)
 
 
 def ensure_prompt_audio(owner, text, voice=None, rate=DEFAULT_EDGE_RATE):
-    """Return a cached READY PROMPT_AUDIO Asset with natural human voice."""
+    """Return a READY PROMPT_AUDIO Asset with audio bytes stored in PostgreSQL (audio_blob)."""
     clean_text = (text or '').strip()
     if not clean_text:
         raise ValueError('TTS text must not be empty.')
 
-    root = Path(settings.PRIVATE_MEDIA_ROOT).resolve()
     api_key = os.environ.get('GEMINI_API_KEY', '').strip()
 
     # 1. Prefer Gemini TTS for natural human-like speech
@@ -106,24 +110,17 @@ def ensure_prompt_audio(owner, text, voice=None, rate=DEFAULT_EDGE_RATE):
         voice_name = (voice or os.environ.get('GEMINI_TTS_VOICE', DEFAULT_GEMINI_VOICE)).strip()
         digest = hashlib.sha256(f'gemini-tts-v1|{model_name}|{voice_name}|{clean_text}'.encode('utf-8')).hexdigest()
         object_key = f'prompt_audio/{digest}.wav'
-        target = (root / object_key).resolve()
-        if not target.is_relative_to(root):
-            raise ValueError('Invalid audio storage path.')
 
         existing = Asset.objects.filter(
             purpose=Asset.Purpose.PROMPT_AUDIO,
             sha256=digest,
             status=Asset.Status.READY,
         ).first()
-        if existing and (root / existing.object_key).is_file():
+        if existing and existing.audio_blob:
             return existing
 
         try:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            if not target.is_file():
-                wav_bytes = _synthesize_gemini_wav(clean_text, api_key, model=model_name, voice=voice_name)
-                target.write_bytes(wav_bytes)
-            size = target.stat().st_size
+            wav_bytes = _synthesize_gemini_wav(clean_text, api_key, model=model_name, voice=voice_name)
             asset, _ = Asset.objects.update_or_create(
                 object_key=object_key,
                 defaults={
@@ -131,9 +128,10 @@ def ensure_prompt_audio(owner, text, voice=None, rate=DEFAULT_EDGE_RATE):
                     'purpose': Asset.Purpose.PROMPT_AUDIO,
                     'original_name': f'{digest[:12]}.wav',
                     'detected_mime': 'audio/wav',
-                    'bytes': size,
+                    'bytes': len(wav_bytes),
                     'sha256': digest,
                     'status': Asset.Status.READY,
+                    'audio_blob': wav_bytes,
                 },
             )
             return asset
@@ -144,23 +142,16 @@ def ensure_prompt_audio(owner, text, voice=None, rate=DEFAULT_EDGE_RATE):
     edge_voice = voice or DEFAULT_EDGE_VOICE
     digest = hashlib.sha256(f'edge-tts-v2|{edge_voice}|{rate}|{clean_text}'.encode('utf-8')).hexdigest()
     object_key = f'prompt_audio/{digest}.mp3'
-    target = (root / object_key).resolve()
-    if not target.is_relative_to(root):
-        raise ValueError('Invalid audio storage path.')
 
     existing = Asset.objects.filter(
         purpose=Asset.Purpose.PROMPT_AUDIO,
         sha256=digest,
         status=Asset.Status.READY,
     ).first()
-    if existing and (root / existing.object_key).is_file():
+    if existing and existing.audio_blob:
         return existing
 
-    target.parent.mkdir(parents=True, exist_ok=True)
-    if not target.is_file():
-        asyncio.run(_synthesize_edge(clean_text, target, edge_voice, rate))
-
-    size = target.stat().st_size
+    mp3_bytes = asyncio.run(_synthesize_edge_bytes(clean_text, edge_voice, rate))
     asset, _ = Asset.objects.update_or_create(
         object_key=object_key,
         defaults={
@@ -168,9 +159,30 @@ def ensure_prompt_audio(owner, text, voice=None, rate=DEFAULT_EDGE_RATE):
             'purpose': Asset.Purpose.PROMPT_AUDIO,
             'original_name': f'{digest[:12]}.mp3',
             'detected_mime': 'audio/mpeg',
-            'bytes': size,
+            'bytes': len(mp3_bytes),
             'sha256': digest,
             'status': Asset.Status.READY,
+            'audio_blob': mp3_bytes,
         },
     )
     return asset
+
+
+def generate_version_audio(version, owner=None):
+    """Generate & persist DB audio_blob for all passages with transcript in an ExamVersion."""
+    owner = owner or version.exam.created_by
+    passages = list(version.passages.select_related('audio_asset').all())
+    generated = 0
+    for passage in passages:
+        text = (passage.transcript or '').strip()
+        if not text:
+            continue
+        asset = passage.audio_asset if passage.audio_asset_id else None
+        if asset and asset.status == Asset.Status.READY and asset.audio_blob:
+            continue
+        new_asset = ensure_prompt_audio(owner, text)
+        if passage.audio_asset_id != new_asset.id:
+            passage.audio_asset = new_asset
+            passage.save(update_fields=['audio_asset', 'updated_at'])
+        generated += 1
+    return generated
