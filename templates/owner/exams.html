@@ -67,6 +67,11 @@
                   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 2 11 13"/><path d="m22 2-7 20-4-9-9-4Z"/></svg>
                 </button>
                 {% endif %}
+                <a class="button primary st-action-btn" href="{% url 'owner_version_preview' row.exam.id v.version.id %}?next={% url 'owner_exams' %}" aria-label="Làm thử đề" title="Làm thử đề">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polygon points="5 3 19 12 5 21 5 3"/>
+                  </svg>
+                </a>
                 <a class="button primary st-action-btn" href="{% url 'owner_version_editor' row.exam.id v.version.id %}" aria-label="Soạn câu hỏi" title="Soạn câu hỏi">
                   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/>

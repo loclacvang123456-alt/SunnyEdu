@@ -1,50 +1,60 @@
-{% extends "owner/base.html" %}
-{% load rich_text %}
-{% block title %}Xem trước đề: {{ exam.title }} | Sunny Edu{% endblock %}
-{% block content %}
-<a class="back-link" href="{% url 'owner_version_editor' exam.id version.id %}"><span class="btn-mascot btn-mascot-left" aria-hidden="true"></span> Quay lại trình soạn đề</a>
-<div class="banner-warn">Xem như học sinh. Đáp án và giải thích được ẩn.</div>
-<header class="page-heading">
-  <div><h1>{{ exam.title }} (v{{ version.number }})</h1></div>
-</header>
-<div class="card-stack">
-  {% for q in questions %}
-  <section class="panel">
-    {% if q.passage %}
-      <div style="margin-bottom:12px;padding-bottom:12px;border-bottom:1px solid #e2e8f0">
-        {% if q.passage.audio_asset_id %}
-          <audio controls preload="none" src="/api/v1/owner/assets/{{ q.passage.audio_asset_id }}/content"></audio>
-        {% endif %}
-        {% if q.passage.text_body %}<p>{{ q.passage.text_body }}</p>{% endif %}
-      </div>
-    {% endif %}
-    <span class="question-number">Câu {{ q.position }} · {{ q.skill }} · {{ q.max_points }} điểm</span>
-    <p style="white-space:pre-line"><strong>{{ q.prompt|render_underline }}</strong></p>
-    {% if q.image_url %}
-      <div style="margin: 10px 0 14px 0;">
-        {% if "_audio" in q.image_url %}
-          <audio controls preload="none" src="{{ q.image_url }}" style="max-width: 400px;"></audio>
-        {% else %}
-          <img src="{{ q.image_url }}" alt="Hình minh họa" style="max-width: 100%; max-height: 280px; border-radius: 8px; box-shadow: 0 1px 4px rgba(0,0,0,0.1);" />
-        {% endif %}
-      </div>
-    {% endif %}
-    {% if q.type == 'SINGLE_CHOICE' or q.type == 'MULTIPLE_CHOICE' %}
-      {% for o in q.options.all %}
-        <div class="option"><input disabled type="{% if q.type == 'SINGLE_CHOICE' %}radio{% else %}checkbox{% endif %}"> <span>{{ o.key }}. {{ o.content|render_underline }}</span></div>
-      {% endfor %}
-    {% elif q.type == 'SENTENCE_TRANSFORM' or q.type == 'WORD_FORM' %}
-      <input disabled type="text" placeholder="{% if q.type == 'WORD_FORM' %}Nhập dạng đúng của từ...{% else %}Nhập câu trả lời của học sinh…{% endif %}">
-    {% elif q.type == 'TEXT' %}
-      <textarea disabled rows="4" placeholder="Bài viết của học sinh…"></textarea>
-    {% else %}
-      <p class="hint">[Phần ghi âm hoặc tải tệp của học sinh]</p>
-    {% endif %}
-  </section>
-  {% empty %}
-  <div class="panel">Đề chưa có câu hỏi nào.</div>
-  {% endfor %}
-</div>
+{% extends "base.html" %}
+{% load static %}
+{% block title %}Làm thử đề: {{ exam.title }} | Sunny Edu{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{% static 'css/pirate-game.css' %}?v=10">
+<link rel="stylesheet" href="{% static 'css/exercise-focus.css' %}?v=10">
+<link rel="stylesheet" href="{% static 'css/speaking-stage.css' %}?v=2">
 {% endblock %}
+{% block body_class %}app-page exercise-practice-page{% endblock %}
+{% block shell %}
+<main id="main" class="student-main">
+  <header class="practice-heading">
+    <a class="practice-exit" href="{{ back_url }}"><span class="btn-mascot btn-mascot-left" aria-hidden="true"></span> Thoát</a>
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0">
+      <h1 style="margin:0">{{ exam.title }} (v{{ version.number }})</h1>
+      <span class="pill" style="background:#fef3c7;color:#92400e;border:1px solid #fcd34d">Chế độ giáo viên làm thử (không lưu điểm)</span>
+    </div>
+    <div style="display:flex;align-items:center;gap:8px">
+      <button type="button" class="button secondary" onclick="window.location.reload()" style="min-height:36px;padding:6px 12px;font-size:13px">Làm lại</button>
+      <span class="pill" id="save-status" role="status" aria-live="polite">Đang tải bài…</span>
+    </div>
+  </header>
+  <div id="exercise"
+       data-attempt-id="{{ version.id }}"
+       data-attempt-status="IN_PROGRESS"
+       data-mode="PRACTICE"
+       data-game-enabled="true"
+       data-instant-feedback="true"
+       data-preview-mode="true"
+       data-api-base="/api/v1/owner/versions/{{ version.id }}/preview-test/">
+    <div id="submission-receipt" class="receipt-card" role="status" aria-live="polite" hidden>
+      <img class="receipt-illustration" src="{% static 'img/sunny-edu/submission-success.png' %}" width="512" height="512" alt="">
+      <div class="receipt-copy">
+        <h2>Hoàn thành bài làm thử</h2>
+        <p id="submission-receipt-text">Kết quả làm thử của giáo viên không được lưu vào thống kê học sinh.</p>
+        <div style="margin-top:14px;display:flex;gap:10px;flex-wrap:wrap">
+          <button type="button" class="button primary" onclick="window.location.reload()">Làm lại từ đầu</button>
+          <a class="button secondary" href="{{ back_url }}">Quay lại</a>
+        </div>
+      </div>
+    </div>
+    <form id="exercise-form" novalidate>{% csrf_token %}
+      <div id="exercise-message" class="notice" role="status" hidden></div>
+      <div id="questions" class="exercise-questions" aria-busy="true"></div>
+      <nav id="practice-navigation" aria-label="Chuyển câu hỏi" hidden>
+        <button type="button" class="button secondary" id="previous-question">Câu trước</button>
+        <span id="question-progress" aria-live="polite"></span>
+        <button type="button" class="button secondary" id="next-question">Câu tiếp</button>
+      </nav>
+      <p id="exercise-empty" hidden>Đề chưa có câu hỏi nào để làm thử.</p>
+      <button type="button" class="button secondary" id="retry-save" hidden>Thử lưu lại</button>
+      <div class="submit-area"><button type="button" class="button primary" id="submit-attempt" hidden>Nộp bài thử</button></div>
+    </form>
+  </div>
+  <noscript>Cần bật JavaScript để làm thử bài tập.</noscript>
+</main>
+{% endblock %}
+{% block scripts %}<script type="module" src="{% static 'js/attempt.js' %}?v=32"></script>{% endblock %}
 
 {% block seasonal %}{% endblock %}

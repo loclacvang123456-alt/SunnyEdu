@@ -1,6 +1,7 @@
 import hashlib
 import hmac
 import json
+import uuid
 from decimal import Decimal
 from django.conf import settings
 from django.core.exceptions import PermissionDenied, ValidationError
@@ -287,8 +288,65 @@ def auto_grade(response):
     return None
 
 
-def instant_feedback_payload(response, points, detail_json=''):
-    q = response.question
+def get_speaking_reference(question, options=None):
+    """Return the reference sentence a student should read aloud for an AUDIO/Speaking question."""
+    opts = list(question.options.all()) if options is None else options
+    if opts and (opts[0].content or '').strip():
+        return opts[0].content.strip()
+    if question.passage_id and (question.passage.transcript or '').strip():
+        return question.passage.transcript.strip()
+    if (question.prompt or '').strip():
+        return question.prompt.strip()
+    return (question.explanation or '').strip()
+
+
+def evaluate_question_answer(question, text_answer='', option_ids=None, ordered_option_ids=None, match_pairs=None):
+    """Stateless auto-grade for objective question types; returns (points, detail_json, feedback_payload) or None."""
+    q = question
+    detail_json = ''
+    if q.type in ('SINGLE_CHOICE', 'MULTIPLE_CHOICE', 'STRESS_CHOICE'):
+        try:
+            selected = {uuid.UUID(str(x)) for x in (option_ids or [])}
+        except (ValueError, TypeError) as exc:
+            raise ValidationError('Đáp án không hợp lệ.') from exc
+        correct = {x.option_id for x in q.answer_keys.all()}
+        points = q.max_points if selected == correct and bool(correct) else Decimal('0')
+    elif q.type == 'MATCH_IMAGE':
+        images = list(q.match_images.select_related('answer_key', 'image_asset'))
+        if any(image.image_asset.status != 'READY' for image in images):
+            raise ValidationError('Ảnh trong câu nối chưa sẵn sàng.')
+        correct = {str(image.id): str(image.answer_key.word_id) for image in images}
+        selected = {
+            str(pair['image_id']): str(pair['word_id'])
+            for pair in (match_pairs or [])
+            if isinstance(pair, dict) and 'image_id' in pair and 'word_id' in pair
+        }
+        points = q.max_points if selected == correct and len(correct) >= 2 else Decimal('0')
+    elif q.type == 'WORD_ORDER':
+        options = list(q.options.all())
+        by_id = {str(option.pk): option.content for option in options}
+        correct = [option.content for option in options]
+        selected_words = [by_id.get(str(option_id)) for option_id in (ordered_option_ids or [])]
+        points = q.max_points if len(selected_words) == len(correct) and selected_words == correct else Decimal('0')
+    elif q.type == 'SENTENCE_TRANSFORM':
+        from .sentence_transform_service import grade_sentence_transform
+        options = list(q.options.all())
+        standard_answer = options[0].content if options else (q.explanation or '')
+        res = grade_sentence_transform(text_answer or '', standard_answer, q.max_points)
+        points, detail_json = res['points'], json.dumps(res, default=str)
+    elif q.type == 'WORD_FORM':
+        from .sentence_transform_service import grade_word_form
+        options = list(q.options.all())
+        standard_answer = options[0].content if options else (q.explanation or '')
+        res = grade_word_form(text_answer or '', standard_answer, q.max_points)
+        points, detail_json = res['points'], json.dumps(res, default=str)
+    else:
+        return None
+    payload = _build_instant_feedback(q, points, detail_json)
+    return points, detail_json, payload
+
+
+def _build_instant_feedback(q, points, detail_json=''):
     payload = {
         'correct': Decimal(str(points)) >= q.max_points,
         'explanation': (q.explanation or '').strip(),
@@ -316,6 +374,10 @@ def instant_feedback_payload(response, points, detail_json=''):
             for i in q.match_images.select_related('answer_key')
         ]
     return payload
+
+
+def instant_feedback_payload(response, points, detail_json=''):
+    return _build_instant_feedback(response.question, points, detail_json)
 
 
 @transaction.atomic

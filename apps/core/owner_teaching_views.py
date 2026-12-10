@@ -533,8 +533,11 @@ def version_editor(request, exam_id, version_id):
 @owner_ui_required
 def version_preview(request, exam_id, version_id):
     version = get_object_or_404(ExamVersion.objects.select_related("exam"), pk=version_id, exam_id=exam_id, exam__created_by=request.user)
-    questions = version.questions.select_related("passage__audio_asset").prefetch_related("options").order_by("position")
-    return render(request, "owner/version_preview.html", owner_context("exams", exam=version.exam, version=version, questions=questions))
+    back_url = reverse("owner_version_editor", args=[version.exam_id, version.id])
+    next_param = (request.GET.get("next") or "").strip()
+    if next_param.startswith("/teacher/") and not next_param.startswith("//"):
+        back_url = next_param
+    return render(request, "owner/version_preview.html", owner_context("exams", exam=version.exam, version=version, back_url=back_url))
 
 
 @never_cache

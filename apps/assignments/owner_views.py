@@ -5,7 +5,7 @@ from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from django.views.decorators.cache import never_cache
-from django.views.decorators.http import require_http_methods, require_POST
+from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from apps.accounts.permissions import api_error, owner_api_required, read_json_body
 from apps.reporting.models import RankingAssignment, RankingPeriod
@@ -256,3 +256,227 @@ def assignment_release_answers(request, assignment_id):
         return JsonResponse({"data": {"id": str(a.id), "answers_released_at": a.answers_released_at.isoformat()}})
     except ValidationError as exc:
         return _fail(exc)
+
+
+@never_cache
+@require_GET
+@owner_api_required
+def version_preview_detail(request, version_id):
+    import hashlib
+    import hmac
+    from datetime import timedelta
+    from django.conf import settings
+    from django.utils import timezone
+    from apps.content.models import ExamVersion
+    from .services import assign_game_themes, get_speaking_reference, order_attempt_questions
+
+    version = get_object_or_404(
+        ExamVersion.objects.select_related("exam"),
+        pk=version_id,
+        exam__created_by=request.user,
+    )
+    raw_questions = list(
+        version.questions.select_related("passage__audio_asset")
+        .prefetch_related("options", "answer_keys", "match_images__image_asset", "match_words")
+        .order_by("position")
+    )
+    questions = order_attempt_questions(version.id, raw_questions, lambda q: q)
+    themes = assign_game_themes(version.id, questions)
+    result = []
+    for index, question in enumerate(questions, start=1):
+        options = list(question.options.all())
+        speaking_reference = get_speaking_reference(question, options) if question.type == "AUDIO" else ""
+        if question.type == "WORD_ORDER":
+            correct_words = [option.content for option in options]
+            options.sort(key=lambda option: hmac.new(settings.SECRET_KEY.encode(), f"{version.id}:{option.id}".encode(), hashlib.sha256).digest())
+            if [option.content for option in options] == correct_words:
+                for i in range(1, len(options)):
+                    if options[i].content != options[0].content:
+                        options[0], options[i] = options[i], options[0]
+                        break
+        elif question.type in ("SINGLE_CHOICE", "MULTIPLE_CHOICE"):
+            options.sort(key=lambda option: hmac.new(settings.SECRET_KEY.encode(), f"{version.id}:option:{option.id}".encode(), hashlib.sha256).digest())
+        audio_url = ""
+        if question.passage_id and (
+            (question.passage.audio_asset_id and question.passage.audio_asset.status == "READY")
+            or (question.skill == "LISTENING" and (question.passage.transcript or "").strip())
+        ):
+            audio_url = f"/api/v1/owner/versions/{version.id}/preview-test/audio/{question.id}/"
+        item = {
+            "response_id": str(question.id),
+            "question_id": str(question.id),
+            "position": index,
+            "type": question.type,
+            "skill": question.skill,
+            "pirate_game": question.pirate_game,
+            "game_theme": themes.get(question.id),
+            "prompt": question.prompt,
+            "max_points": str(question.max_points),
+            "passage_text": question.passage.text_body if question.passage_id else "",
+            "audio_url": audio_url,
+            "speaking_reference": speaking_reference,
+            "options": [{"id": str(o.id), "content": o.content} for o in options] if question.type in ("SINGLE_CHOICE", "MULTIPLE_CHOICE", "STRESS_CHOICE", "WORD_ORDER") else [],
+            "response_revision": 0,
+            "text_answer": "",
+            "selected_options": [],
+            "ordered_option_ids": [],
+            "image_url": question.image_url,
+            "feedback": None,
+            "shot": None,
+        }
+        if question.type == "MATCH_IMAGE":
+            images = list(question.match_images.all())
+            words = list(question.match_words.all())
+            images.sort(key=lambda image: hmac.new(settings.SECRET_KEY.encode(), f"{version.id}:image:{image.id}".encode(), hashlib.sha256).digest())
+            words.sort(key=lambda word: hmac.new(settings.SECRET_KEY.encode(), f"{version.id}:word:{word.id}".encode(), hashlib.sha256).digest())
+            item["match_images"] = [{"id": str(image.id), "url": f"/api/v1/owner/image-assets/{image.image_asset_id}/content/"} for image in images]
+            item["match_words"] = [{"id": str(word.id), "text": word.text} for word in words]
+            item["match_pairs"] = []
+        result.append(item)
+    now = timezone.now()
+    return JsonResponse({
+        "data": {
+            "id": str(version.id),
+            "status": "IN_PROGRESS",
+            "revision": 0,
+            "game_feedback_enabled": True,
+            "instant_feedback": True,
+            "time_limit_minutes": 60,
+            "started_at": now.isoformat(),
+            "expires_at": (now + timedelta(minutes=60)).isoformat(),
+            "server_now": now.isoformat(),
+            "questions": result,
+        }
+    })
+
+
+@never_cache
+@require_http_methods(["PUT"])
+@owner_api_required
+def version_preview_save(request, version_id, question_id):
+    from apps.content.models import Question
+    get_object_or_404(Question, pk=question_id, version_id=version_id, version__exam__created_by=request.user)
+    try:
+        data = read_json_body(request)
+    except ValidationError as exc:
+        return _fail(exc)
+    rev = data.get("expected_revision", 0)
+    if type(rev) is not int or rev < 0:
+        rev = 0
+    return JsonResponse({"data": {"response_revision": rev + 1, "attempt_revision": rev + 1}})
+
+
+@never_cache
+@require_POST
+@owner_api_required
+def version_preview_check(request, version_id, question_id):
+    from apps.content.models import Question
+    from .services import evaluate_question_answer
+    question = get_object_or_404(
+        Question.objects.select_related("passage").prefetch_related("options", "answer_keys", "match_images__answer_key", "match_images__image_asset"),
+        pk=question_id,
+        version_id=version_id,
+        version__exam__created_by=request.user,
+    )
+    try:
+        data = read_json_body(request)
+    except ValidationError as exc:
+        return _fail(exc)
+    rev = data.get("expected_revision", 0)
+    if type(rev) is not int or rev < 0:
+        rev = 0
+    try:
+        graded = evaluate_question_answer(
+            question,
+            text_answer=data.get("text_answer", ""),
+            option_ids=data.get("option_ids"),
+            ordered_option_ids=data.get("ordered_option_ids"),
+            match_pairs=data.get("match_pairs"),
+        )
+    except ValidationError as exc:
+        return _fail(exc)
+    if graded is None:
+        return api_error("INVALID_INPUT", "Câu này giáo viên sẽ chấm thủ công, chưa có đáp án tự động.", 422)
+    return JsonResponse({
+        "data": {
+            "response_revision": rev + 1,
+            "attempt_revision": rev + 1,
+            "feedback": graded[2],
+        }
+    })
+
+
+@never_cache
+@require_POST
+@owner_api_required
+def version_preview_speak(request, version_id, question_id):
+    from apps.content.models import Question
+    from apps.grading.pronunciation import MAX_AUDIO_BYTES, InvalidPractice, validate_wav
+    from .services import get_speaking_reference
+    from .views import _assess_speaking_audio
+
+    question = get_object_or_404(
+        Question.objects.select_related("passage").prefetch_related("options"),
+        pk=question_id,
+        version_id=version_id,
+        version__exam__created_by=request.user,
+        type="AUDIO",
+    )
+    upload = request.FILES.get("audio")
+    blob = None
+    if upload:
+        if upload.size > MAX_AUDIO_BYTES:
+            return api_error("INVALID_INPUT", "Bản ghi âm quá lớn (tối đa 15 giây).", 422)
+        blob = upload.read(MAX_AUDIO_BYTES + 1)
+        try:
+            validate_wav(blob)
+        except InvalidPractice:
+            return api_error("INVALID_INPUT", "Tệp ghi âm không đúng định dạng WAV 16kHz.", 422)
+
+    transcript = (request.POST.get("transcript") or "").strip()
+    reference = get_speaking_reference(question, list(question.options.all()))
+    feedback, err_resp = _assess_speaking_audio(reference, blob, transcript, question.max_points)
+    if err_resp is not None:
+        return err_resp
+    feedback["attempts_used"] = 1
+    feedback["max_attempts"] = 3
+    return JsonResponse({
+        "data": {
+            "response_revision": 1,
+            "attempt_revision": 1,
+            "feedback": feedback,
+        }
+    })
+
+
+@never_cache
+@require_GET
+@owner_api_required
+def version_preview_audio(request, version_id, question_id):
+    from apps.content.models import Question
+    from .views import _stream_passage_audio
+    question = get_object_or_404(
+        Question.objects.select_related("passage__audio_asset", "version__exam__created_by"),
+        pk=question_id,
+        version_id=version_id,
+        version__exam__created_by=request.user,
+    )
+    if not question.passage_id:
+        return api_error("NOT_FOUND", "Không tìm thấy âm thanh.", 404)
+    return _stream_passage_audio(request, question.passage, request.user)
+
+
+@never_cache
+@require_POST
+@owner_api_required
+def version_preview_submit(request, version_id):
+    from django.utils import timezone
+    from apps.content.models import ExamVersion
+    version = get_object_or_404(ExamVersion, pk=version_id, exam__created_by=request.user)
+    return JsonResponse({
+        "data": {
+            "attempt_id": str(version.id),
+            "status": "GRADED",
+            "submitted_at": timezone.now().isoformat(),
+        }
+    })

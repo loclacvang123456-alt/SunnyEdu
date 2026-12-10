@@ -1,7 +1,7 @@
-import {createPirateGame} from './pirate-game.js?v=12';
+import {createPirateGame} from './pirate-game.js?v=13';
 import {createThreeGame} from './three-games.js?v=4';
 import {appendRichText} from './rich-text.js?v=1';
-import {createSpeakingStage} from './speaking-stage.js?v=3';
+import {createSpeakingStage} from './speaking-stage.js?v=4';
 
 const root = document.querySelector('#exercise');
 const form = document.querySelector('#exercise-form');
@@ -18,8 +18,9 @@ const previousQuestion = document.querySelector('#previous-question');
 const nextQuestion = document.querySelector('#next-question');
 const questionProgress = document.querySelector('#question-progress');
 const attemptId = root.dataset.attemptId;
+const previewMode = root.dataset.previewMode === 'true';
 const csrf = form.querySelector('[name=csrfmiddlewaretoken]').value;
-const api = `/api/v1/attempts/${encodeURIComponent(attemptId)}/`;
+const api = root.dataset.apiBase || `/api/v1/attempts/${encodeURIComponent(attemptId)}/`;
 const states = new Map();
 let attemptRevision = 0;
 let pendingSubmission = null;
@@ -31,7 +32,7 @@ let feedbackOn = true;
 let timerInterval = null;
 let autoNextInterval = null;
 let autoSubmittingTimeout = false;
-let visibilityActive = root.dataset.attemptStatus === 'IN_PROGRESS';
+let visibilityActive = !previewMode && root.dataset.attemptStatus === 'IN_PROGRESS';
 const visibilityKey = `sunny-visibility-${attemptId}`;
 let visibilityInFlight = Promise.resolve();
 function readVisibility() {
@@ -93,7 +94,7 @@ function showPracticeQuestion(index) {
   stateList.forEach((s, i) => s.threeGame?.setActive(i === activeQuestion));
   const gameQuestion = panels[activeQuestion].dataset.gameQuestion === 'true';
   const currentState = stateList[activeQuestion];
-  const lockStepNav = feedbackOn && practiceEditable;
+  const lockStepNav = !previewMode && feedbackOn && practiceEditable;
   const isManualOnly = currentState && !CHECKABLE.has(currentState.type);
   root.dataset.gameEnabled = String(gameQuestion);
   document.body.classList.toggle('is-pirate-game-mode', gameQuestion);
@@ -716,12 +717,13 @@ function renderQuestion(question, editable, gameEnabled, questionIndex = 0, tota
     createPirateGame({
       question,
       attemptId,
+      apiBase: api,
       csrfToken: csrf,
       editable,
       questionIndex,
       totalQuestions,
       useCheckEndpoint: true,
-      allowPrevious: false,
+      allowPrevious: previewMode,
       onPrevious: () => { if (!gameBusy()) showPracticeQuestion(questionIndex - 1); },
       onNext: () => showPracticeQuestion(questionIndex + 1),
       onFinish: () => doSubmit(false),
@@ -1342,6 +1344,7 @@ function renderQuestion(question, editable, gameEnabled, questionIndex = 0, tota
     const stageCtrl = createSpeakingStage({
       question,
       attemptId,
+      apiBase: api,
       csrfToken: csrf,
       editable,
       onGraded: data => {
@@ -1440,7 +1443,7 @@ try {
   feedbackOn = true;
   const editable = attempt.status === 'IN_PROGRESS';
   practiceEditable = editable;
-  if (editable) {
+  if (editable && !previewMode) {
     initFullscreenEnforcement();
     startAttemptTimer(attempt);
   }

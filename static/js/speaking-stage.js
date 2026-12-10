@@ -170,8 +170,8 @@ function buildEdisonSvg() {
   `;
 }
 
-export function createSpeakingStage({question, attemptId, csrfToken, editable, onGraded, onGradingChange}) {
-  const refText = (question.speaking_reference || '').trim();
+export function createSpeakingStage({question, attemptId, apiBase, csrfToken, editable, onGraded, onGradingChange}) {
+  const refText = (question.speaking_reference || question.prompt || '').trim();
   const tokens = tokenizeSentence(refText);
 
   const stage = document.createElement('div');
@@ -488,7 +488,8 @@ export function createSpeakingStage({question, attemptId, csrfToken, editable, o
     if (liveTranscript) fd.set('transcript', liveTranscript);
 
     try {
-      const res = await fetch(`/api/v1/attempts/${encodeURIComponent(attemptId)}/responses/${encodeURIComponent(question.question_id)}/speak/`, {
+      const base = apiBase || `/api/v1/attempts/${encodeURIComponent(attemptId)}/`;
+      const res = await fetch(`${base}responses/${encodeURIComponent(question.question_id)}/speak/`, {
         method: 'POST',
         credentials: 'same-origin',
         headers: {'X-CSRFToken': csrfToken},

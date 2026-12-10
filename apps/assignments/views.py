@@ -10,7 +10,7 @@ from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST, require_http_methods
 from .models import AssignmentRecipient, Attempt, PracticeShot, Response
-from .services import ConflictError, assign_game_themes, check_response, course_access_allowed, fire_practice_shot, order_attempt_questions, start_attempt, save_response
+from .services import ConflictError, assign_game_themes, check_response, course_access_allowed, fire_practice_shot, get_speaking_reference, order_attempt_questions, start_attempt, save_response
 
 
 def error(code, message, status):
@@ -62,12 +62,7 @@ def attempt_detail(request, attempt_id):
     for index, response in enumerate(responses, start=1):
         question = response.question
         options = list(question.options.all())
-        speaking_reference = ''
-        if question.type == 'AUDIO':
-            speaking_reference = (
-                options[0].content if options
-                else (question.passage.transcript if question.passage_id and question.passage.transcript else question.explanation)
-            )
+        speaking_reference = get_speaking_reference(question, options) if question.type == 'AUDIO' else ''
         if question.type == 'WORD_ORDER':
             correct_words = [option.content for option in options]
             options.sort(key=lambda option: hmac.new(settings.SECRET_KEY.encode(), f'{attempt.id}:{option.id}'.encode(), hashlib.sha256).digest())
@@ -249,39 +244,17 @@ def record_visibility(request, attempt_id):
     return JsonResponse({'data': {'recorded': True}})
 
 
-@never_cache
-@require_GET
-def student_audio(request, attempt_id, question_id):
+def _stream_passage_audio(request, passage, owner_user):
     import re
     from pathlib import Path
     from django.http import FileResponse, HttpResponse
-    if not student_required(request):
-        return error('NOT_FOUND', 'Không tìm thấy âm thanh.', 404)
-    attempt = Attempt.objects.select_related('recipient__assignment').filter(
-        pk=attempt_id, recipient__student=request.user,
-    ).first()
-    if not attempt:
-        return error('NOT_FOUND', 'Không tìm thấy âm thanh.', 404)
-    recipient = attempt.recipient
-    assignment = recipient.assignment
-    if (recipient.state != 'ASSIGNED' or assignment.status != 'PUBLISHED'
-            or not course_access_allowed(assignment.id, request.user)):
-        return error('NOT_FOUND', 'Không tìm thấy âm thanh.', 404)
-    response_obj = Response.objects.select_related(
-        'question__passage__audio_asset', 'question__version__exam__created_by',
-    ).filter(
-        attempt=attempt, question_id=question_id,
-    ).first()
-    if not response_obj or not response_obj.question.passage_id:
-        return error('NOT_FOUND', 'Không tìm thấy âm thanh.', 404)
-    passage = response_obj.question.passage
     asset = passage.audio_asset if passage.audio_asset_id else None
 
     # One-time backfill into DB for older/SQL-seeded passages missing audio_blob; never regenerates once stored in DB.
     if (not asset or asset.status != 'READY' or not asset.audio_blob) and (passage.transcript or '').strip():
         from apps.content.tts_service import ensure_prompt_audio
         try:
-            asset = ensure_prompt_audio(response_obj.question.version.exam.created_by, passage.transcript)
+            asset = ensure_prompt_audio(owner_user, passage.transcript)
             if passage.audio_asset_id != asset.id:
                 passage.audio_asset = asset
                 passage.save(update_fields=['audio_asset', 'updated_at'])
@@ -331,20 +304,92 @@ def student_audio(request, attempt_id, question_id):
 
 
 @never_cache
+@require_GET
+def student_audio(request, attempt_id, question_id):
+    if not student_required(request):
+        return error('NOT_FOUND', 'Không tìm thấy âm thanh.', 404)
+    attempt = Attempt.objects.select_related('recipient__assignment').filter(
+        pk=attempt_id, recipient__student=request.user,
+    ).first()
+    if not attempt:
+        return error('NOT_FOUND', 'Không tìm thấy âm thanh.', 404)
+    recipient = attempt.recipient
+    assignment = recipient.assignment
+    if (recipient.state != 'ASSIGNED' or assignment.status != 'PUBLISHED'
+            or not course_access_allowed(assignment.id, request.user)):
+        return error('NOT_FOUND', 'Không tìm thấy âm thanh.', 404)
+    response_obj = Response.objects.select_related(
+        'question__passage__audio_asset', 'question__version__exam__created_by',
+    ).filter(
+        attempt=attempt, question_id=question_id,
+    ).first()
+    if not response_obj or not response_obj.question.passage_id:
+        return error('NOT_FOUND', 'Không tìm thấy âm thanh.', 404)
+    return _stream_passage_audio(request, response_obj.question.passage, response_obj.question.version.exam.created_by)
+
+
+def _assess_speaking_audio(reference, blob, transcript, max_points):
+    import os
+    from decimal import Decimal
+    from apps.grading.pronunciation import (
+        InvalidPractice, PronunciationBusy, PronunciationUnavailable,
+        assess, assess_gemini, assess_transcript, configured, gemini_configured,
+    )
+    from apps.grading.pronunciation_views import threshold as pronunciation_threshold
+
+    gemini_key = os.environ.get('GEMINI_API_KEY', '')
+    azure_key = os.environ.get('AZURE_SPEECH_KEY', '')
+    azure_region = os.environ.get('AZURE_SPEECH_REGION', '')
+
+    try:
+        if gemini_configured(gemini_key) and blob is not None:
+            result = assess_gemini(reference, blob, gemini_key)
+        elif configured(azure_key, azure_region) and blob is not None:
+            result = assess(reference, blob, azure_key, azure_region)
+            scored = [w['score'] for w in result.get('words', []) if w.get('score') is not None]
+            result['overall_score'] = round(sum(scored) / len(scored), 1) if scored else 0.0
+            result['provider'] = 'azure'
+        elif transcript:
+            result = assess_transcript(reference, transcript)
+        else:
+            return None, error(
+                'UNAVAILABLE',
+                'Chưa cấu hình GEMINI_API_KEY để chấm phát âm bằng AI. Hãy thêm GEMINI_API_KEY vào tệp .env hoặc dùng trình duyệt Chrome/Edge để chấm nhanh.',
+                503,
+            )
+    except PronunciationBusy:
+        resp = error('BUSY', 'Hệ thống chấm nói đang bận. Em hãy thử lại sau vài giây.', 429)
+        resp['Retry-After'] = '5'
+        return None, resp
+    except (PronunciationUnavailable, InvalidPractice):
+        if transcript:
+            result = assess_transcript(reference, transcript)
+        else:
+            return None, error('UNAVAILABLE', 'Không thể kết nối dịch vụ chấm phát âm. Em hãy thử lại nhé.', 503)
+
+    pass_threshold = pronunciation_threshold()
+    overall_score = float(result.get('overall_score') or 0)
+    points = (Decimal(str(overall_score)) / Decimal('100') * max_points).quantize(Decimal('0.01'))
+    points = max(Decimal('0'), min(max_points, points))
+    return {
+        **result,
+        'reference': reference,
+        'points': str(points),
+        'max_points': str(max_points),
+        'correct': overall_score >= pass_threshold,
+        'threshold': pass_threshold,
+    }, None
+
+
+@never_cache
 @require_POST
 def speak(request, attempt_id, question_id):
-    import os
     import uuid
-    from decimal import Decimal
     from pathlib import Path
     from django.db import transaction
     from apps.accounts.ratelimit import consume
     from apps.content.models import Asset
-    from apps.grading.pronunciation import (
-        MAX_AUDIO_BYTES, InvalidPractice, PronunciationBusy, PronunciationUnavailable,
-        assess, assess_gemini, assess_transcript, configured, gemini_configured, validate_wav,
-    )
-    from apps.grading.pronunciation_views import threshold as pronunciation_threshold
+    from apps.grading.pronunciation import MAX_AUDIO_BYTES, InvalidPractice, validate_wav
     from .services import check_window
 
     if not student_required(request):
@@ -395,55 +440,13 @@ def speak(request, attempt_id, question_id):
     transcript = (request.POST.get('transcript') or '').strip()
     question = response_obj.question
     options = list(question.options.all())
-    reference = (
-        options[0].content if options
-        else (question.passage.transcript if question.passage_id and question.passage.transcript else question.prompt)
-    ).strip()
+    reference = get_speaking_reference(question, options)
 
-    gemini_key = os.environ.get('GEMINI_API_KEY', '')
-    azure_key = os.environ.get('AZURE_SPEECH_KEY', '')
-    azure_region = os.environ.get('AZURE_SPEECH_REGION', '')
-
-    try:
-        if gemini_configured(gemini_key) and blob is not None:
-            result = assess_gemini(reference, blob, gemini_key)
-        elif configured(azure_key, azure_region) and blob is not None:
-            result = assess(reference, blob, azure_key, azure_region)
-            scored = [w['score'] for w in result.get('words', []) if w.get('score') is not None]
-            result['overall_score'] = round(sum(scored) / len(scored), 1) if scored else 0.0
-            result['provider'] = 'azure'
-        elif transcript:
-            result = assess_transcript(reference, transcript)
-        else:
-            return error(
-                'UNAVAILABLE',
-                'Chưa cấu hình GEMINI_API_KEY để chấm phát âm bằng AI. Hãy thêm GEMINI_API_KEY vào tệp .env hoặc dùng trình duyệt Chrome/Edge để chấm nhanh.',
-                503,
-            )
-    except PronunciationBusy:
-        resp = error('BUSY', 'Hệ thống chấm nói đang bận. Em hãy thử lại sau vài giây.', 429)
-        resp['Retry-After'] = '5'
-        return resp
-    except (PronunciationUnavailable, InvalidPractice):
-        if transcript:
-            result = assess_transcript(reference, transcript)
-        else:
-            return error('UNAVAILABLE', 'Không thể kết nối dịch vụ chấm phát âm. Em hãy thử lại nhé.', 503)
-
-    pass_threshold = pronunciation_threshold()
-    overall_score = float(result.get('overall_score') or 0)
-    points = (Decimal(str(overall_score)) / Decimal('100') * question.max_points).quantize(Decimal('0.01'))
-    points = max(Decimal('0'), min(question.max_points, points))
-    feedback = {
-        **result,
-        'reference': reference,
-        'points': str(points),
-        'max_points': str(question.max_points),
-        'correct': overall_score >= pass_threshold,
-        'threshold': pass_threshold,
-        'attempts_used': prev_attempts + 1,
-        'max_attempts': max_speaking_attempts,
-    }
+    feedback, err_resp = _assess_speaking_audio(reference, blob, transcript, question.max_points)
+    if err_resp is not None:
+        return err_resp
+    feedback['attempts_used'] = prev_attempts + 1
+    feedback['max_attempts'] = max_speaking_attempts
 
     with transaction.atomic():
         attempt_locked = Attempt.objects.select_for_update().get(pk=attempt.pk)
@@ -466,7 +469,7 @@ def speak(request, attempt_id, question_id):
                 status=Asset.Status.READY,
             )
             resp_locked.audio_asset = asset
-        resp_locked.text_answer = (result.get('transcript') or transcript)[:1000]
+        resp_locked.text_answer = (feedback.get('transcript') or transcript)[:1000]
         resp_locked.checked_feedback = feedback
         resp_locked.revision += 1
         resp_locked.save(update_fields=['audio_asset', 'text_answer', 'checked_feedback', 'revision', 'updated_at'])

@@ -60,6 +60,7 @@ function fitCloudText(el) {
 export async function createPirateGame({
   question,
   attemptId,
+  apiBase,
   csrfToken,
   onRecorded,
   editable = false,
@@ -359,9 +360,10 @@ export async function createPirateGame({
 
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 20000);
+    const base = apiBase || `/api/v1/attempts/${encodeURIComponent(attemptId)}/`;
     const endpoint = useCheckEndpoint
-      ? `/api/v1/attempts/${encodeURIComponent(attemptId)}/responses/${encodeURIComponent(question.question_id)}/check/`
-      : `/api/v1/attempts/${encodeURIComponent(attemptId)}/responses/${encodeURIComponent(question.question_id)}/shot/`;
+      ? `${base}responses/${encodeURIComponent(question.question_id)}/check/`
+      : `${base}responses/${encodeURIComponent(question.question_id)}/shot/`;
     const bodyStr = useCheckEndpoint
       ? JSON.stringify({option_ids: [pending.optionId], expected_revision: question.response_revision})
       : pending.body;

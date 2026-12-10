@@ -11,4 +11,10 @@ urlpatterns = [
     path("assignments/<uuid:assignment_id>/release-answers/", owner_views.assignment_release_answers, name="owner_api_assignment_release_answers"),
     path("recipients/<uuid:recipient_id>/exempt/", owner_views.recipient_exempt, name="owner_api_recipient_exempt"),
     path("recipients/<uuid:recipient_id>/retake/", owner_views.recipient_retake, name="owner_api_recipient_retake"),
+    path("versions/<uuid:version_id>/preview-test/", owner_views.version_preview_detail, name="owner_api_version_preview_detail"),
+    path("versions/<uuid:version_id>/preview-test/submit/", owner_views.version_preview_submit, name="owner_api_version_preview_submit"),
+    path("versions/<uuid:version_id>/preview-test/audio/<uuid:question_id>/", owner_views.version_preview_audio, name="owner_api_version_preview_audio"),
+    path("versions/<uuid:version_id>/preview-test/responses/<uuid:question_id>/check/", owner_views.version_preview_check, name="owner_api_version_preview_check"),
+    path("versions/<uuid:version_id>/preview-test/responses/<uuid:question_id>/speak/", owner_views.version_preview_speak, name="owner_api_version_preview_speak"),
+    path("versions/<uuid:version_id>/preview-test/responses/<uuid:question_id>/", owner_views.version_preview_save, name="owner_api_version_preview_save"),
 ]

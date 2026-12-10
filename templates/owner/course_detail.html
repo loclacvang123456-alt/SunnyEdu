@@ -107,6 +107,9 @@
               <button type="button" class="button primary st-action-btn" data-course-assign-single="{{ exercise.assignment.id }}" data-label="{{ exercise.assignment.title }}" title="Giao bài" aria-label="Giao bài">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
               </button>
+              <a class="button primary st-action-btn" href="{% url 'owner_version_preview' exercise.assignment.version.exam_id exercise.assignment.version_id %}?next={% url 'owner_course_detail' course.id %}" title="Làm thử đề" aria-label="Làm thử đề">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+              </a>
               <a class="button primary st-action-btn" href="{% url 'owner_version_editor' exercise.assignment.version.exam_id exercise.assignment.version_id %}?course_id={{ course.id }}" title="Soạn câu hỏi" aria-label="Soạn câu hỏi">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></svg>
               </a>

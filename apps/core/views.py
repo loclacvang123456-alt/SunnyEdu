@@ -605,6 +605,7 @@ def student_assignment_result(request, assignment_id):
             q_data['teacher_feedback'] = grade.feedback if grade else ''
 
         elif q.type == 'AUDIO':
+            from apps.assignments.services import get_speaking_reference
             fb = resp.checked_feedback if (resp and isinstance(resp.checked_feedback, dict)) else None
             if not fb and grade and grade.feedback:
                 try:
@@ -612,7 +613,7 @@ def student_assignment_result(request, assignment_id):
                 except Exception:
                     fb = None
             opts = list(q.options.all())
-            ref_text = (fb.get('reference') if isinstance(fb, dict) else '') or (opts[0].content if opts else '')
+            ref_text = (fb.get('reference') if isinstance(fb, dict) else '') or get_speaking_reference(q, opts)
             q_data['speaking_feedback'] = fb if isinstance(fb, dict) else None
             q_data['speaking_reference'] = ref_text
 
