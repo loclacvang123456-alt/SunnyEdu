@@ -7,6 +7,13 @@
     <p>Quản lý danh sách học sinh, lớp tiếng Anh và lớp chính khóa.</p>
   </div>
   <div class="inline-form">
+    <button type="button" class="button primary st-action-btn" data-modal-open="modal-export-codes" title="Xuất Excel mã đăng nhập" aria-label="Xuất Excel mã đăng nhập">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+        <polyline points="7 10 12 15 17 10"/>
+        <line x1="12" y1="15" x2="12" y2="3"/>
+      </svg>
+    </button>
     {% if tab == 'students' %}
       <button type="button" class="button primary st-action-btn" data-modal-open="modal-create-student" title="Thêm học sinh" aria-label="Thêm học sinh">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -559,6 +566,121 @@
         }
       });
     }
+
+    const exportForm = document.getElementById('form-export-codes');
+    const exportClassWrap = document.getElementById('export-scope-class');
+    const exportIndivWrap = document.getElementById('export-scope-individual');
+    const exportSearch = document.getElementById('export-student-search');
+    if (exportForm && exportClassWrap && exportIndivWrap) {
+      function syncExportScope() {
+        const scope = exportForm.querySelector('input[name="scope"]:checked')?.value || 'class';
+        exportClassWrap.hidden = scope !== 'class';
+        exportIndivWrap.hidden = scope !== 'individual';
+      }
+      exportForm.querySelectorAll('input[name="scope"]').forEach((r) => r.addEventListener('change', syncExportScope));
+      syncExportScope();
+
+      const items = Array.from(exportIndivWrap.querySelectorAll('[data-export-student-item]'));
+      if (exportSearch) {
+        exportSearch.addEventListener('input', () => {
+          const q = exportSearch.value.trim().toLowerCase();
+          items.forEach((el) => {
+            el.hidden = q !== '' && !el.dataset.searchText.includes(q);
+          });
+        });
+      }
+      document.getElementById('btn-export-select-all')?.addEventListener('click', () => {
+        items.forEach((el) => {
+          if (!el.hidden) {
+            const cb = el.querySelector('input[type="checkbox"]');
+            if (cb) cb.checked = true;
+          }
+        });
+      });
+      document.getElementById('btn-export-clear-all')?.addEventListener('click', () => {
+        items.forEach((el) => {
+          const cb = el.querySelector('input[type="checkbox"]');
+          if (cb) cb.checked = false;
+        });
+      });
+    }
   });
 </script>
+
+<div id="modal-export-codes" class="modal-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="modal-export-codes-title">
+  <div class="modal-panel modal-sm">
+    <div class="modal-header">
+      <h2 id="modal-export-codes-title">Xuất Excel mã &amp; liên kết đăng nhập</h2>
+      <button type="button" class="modal-close" data-modal-close aria-label="Đóng">✕</button>
+    </div>
+    <form method="post" action="{% url 'owner_student_codes_export' %}" id="form-export-codes">
+      {% csrf_token %}
+      <div class="modal-body">
+        <div class="field-group">
+          <label>Chọn phạm vi xuất</label>
+          <div style="display:flex;gap:16px;margin-top:6px">
+            <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-weight:500">
+              <input type="radio" name="scope" value="class" checked> Theo lớp
+            </label>
+            <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-weight:500">
+              <input type="radio" name="scope" value="individual"> Theo cá nhân
+            </label>
+          </div>
+        </div>
+
+        <div id="export-scope-class" class="field-group">
+          <label for="export-class-target">Chọn lớp</label>
+          <select id="export-class-target" name="class_target">
+            <option value="all">Tất cả học sinh đang học ({{ all_active_students|length }})</option>
+            {% if english_classes %}
+              <optgroup label="Lớp tiếng Anh">
+                {% for ec in english_classes %}
+                  <option value="ec:{{ ec.id }}">{{ ec.name }} ({{ ec.code }})</option>
+                {% endfor %}
+              </optgroup>
+            {% endif %}
+            {% if school_classes %}
+              <optgroup label="Lớp chính khóa">
+                {% for sc in school_classes %}
+                  <option value="sc:{{ sc.id }}">{{ sc.school.name }}{% if sc.name != 'Chung' %} - {{ sc.name }}{% endif %} ({{ sc.school_year }})</option>
+                {% endfor %}
+              </optgroup>
+            {% endif %}
+          </select>
+        </div>
+
+        <div id="export-scope-individual" class="field-group" hidden>
+          <label for="export-student-search">Chọn học sinh</label>
+          <input id="export-student-search" type="search" placeholder="Tìm theo tên hoặc mã HS..." style="margin-bottom:8px">
+          <div style="display:flex;gap:8px;margin-bottom:8px">
+            <button type="button" class="text-button" id="btn-export-select-all" style="padding:2px 6px;min-height:auto;font-size:13px">Chọn tất cả</button>
+            <button type="button" class="text-button" id="btn-export-clear-all" style="padding:2px 6px;min-height:auto;font-size:13px">Bỏ chọn</button>
+          </div>
+          <div style="max-height:220px;overflow-y:auto;border:1px solid var(--line, #e2e8f0);border-radius:8px;padding:8px 10px;display:flex;flex-direction:column;gap:6px">
+            {% for s in all_active_students %}
+              <label data-export-student-item data-search-text="{{ s.display_name|lower }} {{ s.student_profile.student_ref|default:''|lower }}" style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:14px">
+                <input type="checkbox" name="student_ids" value="{{ s.id }}">
+                <span><strong>{{ s.display_name }}</strong> <small class="muted">({{ s.student_profile.student_ref|default:"—" }})</small></span>
+              </label>
+            {% empty %}
+              <span class="muted">Chưa có học sinh đang học.</span>
+            {% endfor %}
+          </div>
+        </div>
+
+        <div class="field-group" style="margin-bottom:0">
+          <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;font-weight:500">
+            <input type="checkbox" name="auto_issue" value="1" style="margin-top:3px">
+            <span>Tự động cấp mã mới cho học sinh chưa có mã hiển thị</span>
+          </label>
+          <p class="hint" style="margin:4px 0 0">Tên file Excel sẽ tự động đặt theo lớp hoặc học sinh đã chọn.</p>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="button secondary" data-modal-close>Hủy</button>
+        <button type="submit" class="button primary">Xuất file Excel (.xlsx)</button>
+      </div>
+    </form>
+  </div>
+</div>
 {% endblock %}

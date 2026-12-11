@@ -14,12 +14,11 @@
         <path d="M9.5 9h5l-5 6h5"/>
       </svg>
     </button>
-    <button type="button" class="button primary st-action-btn" data-modal-open="modal-st-classes" title="Quản lý lớp học">
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <button type="button" class="button primary st-action-btn" data-modal-open="modal-st-classes" aria-label="Quản lý lớp học" title="Quản lý lớp học">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/>
         <path d="M8 7h8M8 11h6"/>
       </svg>
-      <span>Lớp</span>
     </button>
     <button type="button" class="button primary st-action-btn" data-modal-open="modal-st-code" aria-label="Cấp mã và QR mới" title="Cấp mã và QR mới">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -45,12 +44,17 @@
 </header>
 
 {% if issued_code %}
-<section class="panel banner-warn" role="alert" aria-live="polite" style="margin-bottom:24px">
-  <h2>Mã cá nhân mới (chỉ hiển thị một lần)</h2>
+<section class="panel banner-warn" style="margin-bottom:24px">
+  <h2>Mã đăng nhập cá nhân</h2>
   <p><strong>Mã đăng nhập:</strong> <code style="font-size:20px">{{ issued_code.code }}</code></p>
   <p><strong>Liên kết đăng nhập:</strong> <code>{{ issued_code.login_url }}</code></p>
   <div class="qr-box">{{ issued_code.qr_svg|safe }}</div>
   <p style="margin-bottom:0"><strong>Lưu ý bảo mật:</strong> Mã là riêng tư. Không gửi mã hoặc QR vào nhóm chung.</p>
+</section>
+{% elif has_legacy_code %}
+<section class="panel banner-warn" style="margin-bottom:24px">
+  <h2>Mã đăng nhập cá nhân</h2>
+  <p style="margin-bottom:0">Mã hiện tại được cấp trước bản cập nhật nên chưa thể hiển thị lại. Hãy bấm nút cấp mã mới để tạo mã và QR luôn hiển thị tại đây.</p>
 </section>
 {% endif %}
 

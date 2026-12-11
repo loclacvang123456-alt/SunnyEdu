@@ -9,10 +9,12 @@ from django.urls import reverse
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from django.views.decorators.cache import never_cache
+from django.views.decorators.http import require_POST
 
 from apps.accounts.models import PrivacyRequest, User
 from apps.accounts.permissions import owner_ui_required, recent_mfa_verified, verify_recent_mfa
 from apps.accounts.services import (
+    build_student_codes_xlsx,
     create_privacy_request,
     create_student,
     execute_privacy_request,
@@ -239,6 +241,11 @@ def students(request):
     english_classes = list(EnglishClass.objects.filter(archived_at__isnull=True).order_by("-school_year", "name"))
     schools = list(School.objects.filter(archived_at__isnull=True).order_by("name"))
     school_classes = list(SchoolClass.objects.select_related("school").filter(archived_at__isnull=True).order_by("school__name", "-school_year", "grade", "name"))
+    all_active_students = list(
+        User.objects.filter(role=User.Role.STUDENT, status=User.Status.ACTIVE)
+        .select_related("student_profile")
+        .order_by("display_name", "id")
+    )
     return render(
         request,
         "owner/students.html",
@@ -253,8 +260,67 @@ def students(request):
             english_classes=english_classes,
             schools=schools,
             school_classes=school_classes,
+            all_active_students=all_active_students,
         ),
     )
+
+
+@never_cache
+@owner_ui_required
+@require_POST
+def student_codes_export(request):
+    scope = request.POST.get("scope", "class")
+    auto_issue = request.POST.get("auto_issue") == "1"
+    base_qs = User.objects.filter(role=User.Role.STUDENT).select_related("student_profile").order_by("display_name", "id")
+
+    if scope == "individual":
+        ids = [s.strip() for s in request.POST.getlist("student_ids") if s.strip()]
+        if not ids:
+            messages.error(request, "Vui lòng chọn ít nhất một học sinh để xuất.")
+            return redirect("owner_students")
+        selected = list(base_qs.filter(id__in=ids))
+        if not selected:
+            messages.error(request, "Không tìm thấy học sinh hợp lệ.")
+            return redirect("owner_students")
+        filename_stem = selected[0].display_name if len(selected) == 1 else f"ca-nhan-{len(selected)}-hs"
+    else:
+        class_target = request.POST.get("class_target", "all").strip()
+        if class_target.startswith("ec:"):
+            ec = get_object_or_404(EnglishClass, pk=class_target[3:])
+            selected = list(
+                base_qs.filter(
+                    status=User.Status.ACTIVE,
+                    english_memberships__english_class=ec,
+                    english_memberships__end_at__isnull=True,
+                ).distinct()
+            )
+            filename_stem = f"lop-{ec.name}"
+        elif class_target.startswith("sc:"):
+            sc = get_object_or_404(SchoolClass.objects.select_related("school"), pk=class_target[3:])
+            selected = list(
+                base_qs.filter(
+                    status=User.Status.ACTIVE,
+                    school_memberships__school_class=sc,
+                    school_memberships__end_at__isnull=True,
+                ).distinct()
+            )
+            sc_name = sc.school.name if sc.name == "Chung" else f"{sc.school.name}-{sc.name}"
+            filename_stem = f"lop-{sc_name}"
+        else:
+            selected = list(base_qs.filter(status=User.Status.ACTIVE))
+            filename_stem = "tat-ca"
+
+    base_url = request.build_absolute_uri("/").rstrip("/")
+    content, content_type, filename = build_student_codes_xlsx(
+        selected,
+        base_url,
+        filename_stem,
+        auto_issue=auto_issue,
+        actor=request.user,
+    )
+    response = HttpResponse(content, content_type=content_type)
+    response["Content-Disposition"] = f'attachment; filename="{filename}"'
+    return response
 
 
 @never_cache
@@ -285,9 +351,7 @@ def student_detail(request, student_id):
                 return redirect("owner_student_detail", student_id=student.id)
             if action == "rotate_code":
                 # ponytail: tạm tắt yêu cầu verify_recent_mfa khi cấp lại mã HS; bật lại bằng check verify_recent_mfa(request, request.POST.get("otp_token"))
-                raw = rotate_code(student, actor=request.user)
-                login_url = request.build_absolute_uri(f"/login/#code={raw}")
-                issued_code = {"code": raw, "login_url": login_url, "qr_svg": generate_qr_svg(login_url)}
+                rotate_code(student, actor=request.user)
             if action == "revoke_sessions":
                 revoke_sessions(student, actor=request.user)
                 messages.success(request, "Đã thu hồi toàn bộ phiên đăng nhập của học sinh.")
@@ -326,6 +390,12 @@ def student_detail(request, student_id):
     recipient_rows = AssignmentRecipient.objects.select_related("assignment", "current_attempt").filter(student=student).order_by("-assigned_at", "-pk")
     recipient_page = Paginator(recipient_rows, 10).get_page(request.GET.get("bai_tap"))
 
+    active_code = student.access_codes.filter(revoked_at__isnull=True).first()
+    if active_code and active_code.code_display:
+        login_url = request.build_absolute_uri(f"/login/#code={active_code.code_display}")
+        issued_code = {"code": active_code.code_display, "login_url": login_url, "qr_svg": generate_qr_svg(login_url)}
+    has_legacy_code = bool(active_code and not active_code.code_display)
+
     return render(
         request,
         "owner/student_detail.html",
@@ -335,6 +405,7 @@ def student_detail(request, student_id):
             profile=getattr(student, "student_profile", None),
             current_school=current_school,
             issued_code=issued_code,
+            has_legacy_code=has_legacy_code,
             theme_choices=THEME_CHOICES,
             theme_selection=(SiteAppearance.objects.filter(pk=1).values_list("theme", flat=True).first() or "auto"),
             recent_mfa=recent_mfa_verified(request),

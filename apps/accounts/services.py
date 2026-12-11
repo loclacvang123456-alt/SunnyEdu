@@ -39,15 +39,16 @@ def rotate_code(student, actor=None):
     if student.role != User.Role.STUDENT or student.status != User.Status.ACTIVE:
         raise ValidationError("Học sinh không ở trạng thái hoạt động.")
     now = timezone.now()
-    student.access_codes.filter(revoked_at__isnull=True).update(revoked_at=now)
+    student.access_codes.filter(revoked_at__isnull=True).update(revoked_at=now, code_display="")
     keys = access_keys()
     version = max(keys)
     raw = "".join(secrets.choice(ALPHABET) for _ in range(20))
-    AccessCode.objects.create(student=student, key_version=version, code_digest=digest_code(raw, keys[version]))
+    formatted = "-".join(raw[i:i + 5] for i in range(0, 20, 5))
+    AccessCode.objects.create(student=student, key_version=version, code_digest=digest_code(raw, keys[version]), code_display=formatted)
     student.auth_epoch += 1
     student.save(update_fields=["auth_epoch", "updated_at"])
     AuditEvent.objects.create(actor=actor, action="student.code.rotate", target_type="user", target_id=student.pk)
-    return "-".join(raw[i:i + 5] for i in range(0, 20, 5))
+    return formatted
 
 
 def generate_qr_svg(login_url):
@@ -56,6 +57,83 @@ def generate_qr_svg(login_url):
     buf = io.BytesIO()
     img.save(buf)
     return buf.getvalue().decode("utf-8")
+
+
+def _ascii_slug(text):
+    from django.utils.text import slugify
+    cleaned = (text or "").replace("đ", "d").replace("Đ", "D")
+    return slugify(cleaned, allow_unicode=False) or "hoc-sinh"
+
+
+def build_student_codes_xlsx(students, base_url, filename_stem, auto_issue=False, actor=None):
+    """Xuất danh sách mã đăng nhập và liên kết học sinh ra tệp Excel (.xlsx)."""
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    from apps.classes.models import EnglishMembership, SchoolMembership
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Mã đăng nhập"
+    ws.views.sheetView[0].showGridLines = True
+    ws.freeze_panes = "A2"
+
+    headers = ["STT", "Mã học sinh", "Họ và tên", "Lớp tiếng Anh", "Lớp trường", "Mã đăng nhập", "Liên kết đăng nhập"]
+    ws.append(headers)
+
+    base = (base_url or "").rstrip("/")
+    link_font = Font(name="Calibri", size=11, color="1D4ED8", underline="single")
+    body_font = Font(name="Calibri", size=11)
+
+    for idx, student in enumerate(students, start=1):
+        profile = getattr(student, "student_profile", None)
+        student_ref = profile.student_ref if profile else ""
+        ems = list(EnglishMembership.objects.select_related("english_class").filter(student=student, end_at__isnull=True))
+        ec_label = ", ".join(m.english_class.name for m in ems)
+        sm = SchoolMembership.objects.select_related("school_class__school").filter(student=student, end_at__isnull=True).first()
+        if sm:
+            sc_label = sm.school_class.school.name if sm.school_class.name == "Chung" else f"{sm.school_class.school.name} - {sm.school_class.name}"
+        else:
+            sc_label = ""
+        active = student.access_codes.filter(revoked_at__isnull=True).first()
+        code_val = active.code_display if active else ""
+        if not code_val and auto_issue and student.status == User.Status.ACTIVE:
+            code_val = rotate_code(student, actor=actor)
+        login_url = f"{base}/login/#code={code_val}" if code_val else ""
+
+        ws.append([idx, student_ref, student.display_name, ec_label, sc_label, code_val, login_url])
+        row_idx = ws.max_row
+        for col_idx in range(1, len(headers) + 1):
+            ws.cell(row=row_idx, column=col_idx).font = body_font
+        ws.cell(row=row_idx, column=1).alignment = Alignment(horizontal="center", vertical="center")
+        if login_url:
+            link_cell = ws.cell(row=row_idx, column=7)
+            link_cell.hyperlink = login_url
+            link_cell.font = link_font
+
+    thin = Side(border_style="thin", color="CBD5E1")
+    cell_border = Border(top=thin, left=thin, right=thin, bottom=thin)
+    header_fill = PatternFill(start_color="F1F5F9", end_color="F1F5F9", fill_type="solid")
+    header_font = Font(name="Calibri", size=11, bold=True)
+
+    for cell in ws[1]:
+        cell.font = header_font
+        cell.fill = header_fill
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+
+    for row in ws.iter_rows(min_row=1, max_row=ws.max_row, min_col=1, max_col=len(headers)):
+        for cell in row:
+            cell.border = cell_border
+
+    for col in ws.columns:
+        max_len = max(len(str(cell.value or "")) for cell in col)
+        col_letter = col[0].column_letter
+        ws.column_dimensions[col_letter].width = min(max(max_len + 4, 14), 60)
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    date_tag = timezone.localdate().strftime("%Y%m%d")
+    filename = f"ma-dang-nhap-{_ascii_slug(filename_stem)}-{date_tag}.xlsx"
+    return buf.getvalue(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", filename
 
 
 def find_student(raw):
@@ -276,7 +354,7 @@ def execute_privacy_request(request_id, actor):
             period.revision += 1
             period.save(update_fields=["status", "invalid_reason", "revision"])
 
-    student.access_codes.filter(revoked_at__isnull=True).update(revoked_at=now)
+    student.access_codes.filter(revoked_at__isnull=True).update(revoked_at=now, code_display="")
     student.display_name = "Đã xóa"
     student.status = User.Status.ARCHIVED
     student.archived_at = student.archived_at or now

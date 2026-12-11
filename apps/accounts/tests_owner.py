@@ -152,7 +152,19 @@ class OwnerStudentsAndPrivacyTests(TestCase):
         # Web student detail rotate_code action also works without OTP re-entry
         web_resp = self.client.post(f"/teacher/students/{self.student.id}/", {"action": "rotate_code"})
         self.assertEqual(web_resp.status_code, 200)
-        self.assertIn("Mã cá nhân mới", web_resp.content.decode("utf-8"))
+        self.assertIn("Mã đăng nhập cá nhân", web_resp.content.decode("utf-8"))
+
+        # Subsequent GET still displays the active code & QR, and the class button has no always-visible "Lớp" label
+        latest_code = self.student.access_codes.filter(revoked_at__isnull=True).first()
+        self.assertIsNotNone(latest_code)
+        self.assertTrue(latest_code.code_display)
+        get_resp = self.client.get(f"/teacher/students/{self.student.id}/")
+        self.assertEqual(get_resp.status_code, 200)
+        get_html = get_resp.content.decode("utf-8")
+        self.assertIn("Mã đăng nhập cá nhân", get_html)
+        self.assertIn(latest_code.code_display, get_html)
+        self.assertIn("<svg", get_html)
+        self.assertNotIn("<span>Lớp</span>", get_html)
 
     def test_status_change_and_revoke_sessions_increment_auth_epoch(self):
         old_epoch = self.student.auth_epoch
@@ -313,3 +325,25 @@ class OwnerStudentsAndPrivacyTests(TestCase):
         self.assertEqual(api_csv.status_code, 200)
         api_xlsx = self.client.get("/api/v1/owner/students/template/?format=xlsx")
         self.assertEqual(api_xlsx.status_code, 200)
+
+    def test_student_codes_export_xlsx_by_class_and_individual(self):
+        import io
+        from openpyxl import load_workbook
+
+        code = rotate_code(self.student, actor=self.owner)
+        resp_all = self.client.post("/teacher/students/export-codes/", {"scope": "class", "class_target": "all"})
+        self.assertEqual(resp_all.status_code, 200)
+        self.assertIn("openxmlformats", resp_all["Content-Type"])
+        self.assertIn("ma-dang-nhap-tat-ca-", resp_all["Content-Disposition"])
+        wb = load_workbook(io.BytesIO(resp_all.content))
+        ws = wb.active
+        self.assertEqual(ws.cell(row=2, column=3).value, "Trần Minh")
+        self.assertEqual(ws.cell(row=2, column=6).value, code)
+        self.assertIn(f"/login/#code={code}", ws.cell(row=2, column=7).value)
+
+        resp_ind = self.client.post(
+            "/teacher/students/export-codes/",
+            {"scope": "individual", "student_ids": [str(self.student.id)]},
+        )
+        self.assertEqual(resp_ind.status_code, 200)
+        self.assertIn("ma-dang-nhap-tran-minh-", resp_ind["Content-Disposition"])

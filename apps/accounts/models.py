@@ -44,6 +44,7 @@ class AccessCode(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     student = models.ForeignKey(User, on_delete=models.PROTECT, related_name="access_codes")
     code_digest = models.CharField(max_length=64, unique=True)
+    code_display = models.CharField(max_length=32, blank=True, default="")
     key_version = models.PositiveSmallIntegerField()
     issued_at = models.DateTimeField(auto_now_add=True)
     revoked_at = models.DateTimeField(null=True, blank=True)
