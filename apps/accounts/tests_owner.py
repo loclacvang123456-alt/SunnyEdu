@@ -347,3 +347,43 @@ class OwnerStudentsAndPrivacyTests(TestCase):
         )
         self.assertEqual(resp_ind.status_code, 200)
         self.assertIn("ma-dang-nhap-tran-minh-", resp_ind["Content-Disposition"])
+
+    def test_bulk_issue_codes_scopes_and_regenerate_flag(self):
+        from apps.classes.services import add_english_member, create_english_class, create_school, create_school_class, transfer_school
+
+        stu2 = create_student("Lê B", "HS-PRIV-02", actor=self.owner)
+        ec = create_english_class("Bulk EC", "2026-2027", actor=self.owner)
+        add_english_member(self.student, ec, timezone.now(), actor=self.owner)
+        add_english_member(stu2, ec, timezone.now(), actor=self.owner)
+        sch = create_school("BULKSCH", "Trường Bulk", actor=self.owner)
+        sc = create_school_class(sch.id, "2026-2027", 6, "6A", actor=self.owner)
+        transfer_school(self.student, sc, timezone.now(), actor=self.owner)
+        transfer_school(stu2, sc, timezone.now(), actor=self.owner)
+
+        # Issue code for self.student only
+        first_code = rotate_code(self.student, actor=self.owner)
+
+        # Scope=class with regenerate_all=0 keeps self.student's code and issues for stu2
+        r1 = self.client.post("/teacher/students/bulk-codes/", {"scope": "class", "class_target": f"ec:{ec.id}", "regenerate_all": "0"})
+        self.assertEqual(r1.status_code, 302)
+        self.assertEqual(self.student.access_codes.filter(revoked_at__isnull=True).first().code_display, first_code)
+        stu2_code = stu2.access_codes.filter(revoked_at__isnull=True).first().code_display
+        self.assertTrue(stu2_code)
+
+        # Scope=school with regenerate_all=1 rotates both
+        r2 = self.client.post("/teacher/students/bulk-codes/", {"scope": "school", "school_id": str(sch.id), "regenerate_all": "1"})
+        self.assertEqual(r2.status_code, 302)
+        self.assertNotEqual(self.student.access_codes.filter(revoked_at__isnull=True).first().code_display, first_code)
+        self.assertNotEqual(stu2.access_codes.filter(revoked_at__isnull=True).first().code_display, stu2_code)
+
+        # Scope=missing skips students who already have codes
+        stu3 = create_student("Phạm C", "HS-PRIV-03", actor=self.owner)
+        r3 = self.client.post("/teacher/students/bulk-codes/", {"scope": "missing"})
+        self.assertEqual(r3.status_code, 302)
+        self.assertTrue(stu3.access_codes.filter(revoked_at__isnull=True).first().code_display)
+
+        # Scope=individual rotates selected student
+        old_c = stu3.access_codes.filter(revoked_at__isnull=True).first().code_display
+        r4 = self.client.post("/teacher/students/bulk-codes/", {"scope": "individual", "student_ids": [str(stu3.id)]})
+        self.assertEqual(r4.status_code, 302)
+        self.assertNotEqual(stu3.access_codes.filter(revoked_at__isnull=True).first().code_display, old_c)

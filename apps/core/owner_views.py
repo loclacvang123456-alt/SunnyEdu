@@ -11,10 +11,11 @@ from django.utils.dateparse import parse_datetime
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST
 
-from apps.accounts.models import PrivacyRequest, User
+from apps.accounts.models import AccessCode, PrivacyRequest, User
 from apps.accounts.permissions import owner_ui_required, recent_mfa_verified, verify_recent_mfa
 from apps.accounts.services import (
     build_student_codes_xlsx,
+    bulk_issue_codes,
     create_privacy_request,
     create_student,
     execute_privacy_request,
@@ -246,6 +247,33 @@ def students(request):
         .select_related("student_profile")
         .order_by("display_name", "id")
     )
+    coded_ids = set(AccessCode.objects.filter(revoked_at__isnull=True).values_list("student_id", flat=True))
+    for s in all_active_students:
+        s.has_code = s.id in coded_ids
+    missing_code_count = sum(1 for s in all_active_students if not s.has_code)
+
+    ec_students = {}
+    for ec_id, stu_id in EnglishMembership.objects.filter(end_at__isnull=True, student__status=User.Status.ACTIVE).values_list("english_class_id", "student_id"):
+        ec_students.setdefault(ec_id, set()).add(stu_id)
+    for ec in english_classes:
+        sids = ec_students.get(ec.id, set())
+        ec.active_total = len(sids)
+        ec.coded_count = len(sids & coded_ids)
+
+    sc_students = {}
+    school_students = {}
+    for sc_id, sch_id, stu_id in SchoolMembership.objects.filter(end_at__isnull=True, student__status=User.Status.ACTIVE).values_list("school_class_id", "school_class__school_id", "student_id"):
+        sc_students.setdefault(sc_id, set()).add(stu_id)
+        school_students.setdefault(sch_id, set()).add(stu_id)
+    for sc in school_classes:
+        sids = sc_students.get(sc.id, set())
+        sc.active_total = len(sids)
+        sc.coded_count = len(sids & coded_ids)
+    for sch in schools:
+        sids = school_students.get(sch.id, set())
+        sch.active_total = len(sids)
+        sch.coded_count = len(sids & coded_ids)
+
     return render(
         request,
         "owner/students.html",
@@ -261,8 +289,68 @@ def students(request):
             schools=schools,
             school_classes=school_classes,
             all_active_students=all_active_students,
+            missing_code_count=missing_code_count,
         ),
     )
+
+
+@never_cache
+@owner_ui_required
+@require_POST
+def student_codes_bulk_issue(request):
+    scope = request.POST.get("scope", "missing")
+    base_qs = User.objects.filter(role=User.Role.STUDENT, status=User.Status.ACTIVE).order_by("display_name", "id")
+
+    if scope == "missing":
+        coded_ids = AccessCode.objects.filter(revoked_at__isnull=True).values_list("student_id", flat=True)
+        selected = list(base_qs.exclude(id__in=coded_ids))
+        regenerate = False
+        if not selected:
+            messages.info(request, "Tất cả học sinh đang học đều đã có mã đăng nhập.")
+            return redirect("owner_students")
+    elif scope == "individual":
+        ids = [s.strip() for s in request.POST.getlist("student_ids") if s.strip()]
+        if not ids:
+            messages.error(request, "Vui lòng chọn ít nhất một học sinh.")
+            return redirect("owner_students")
+        selected = list(base_qs.filter(id__in=ids))
+        regenerate = True
+    elif scope == "class":
+        class_target = request.POST.get("class_target", "").strip()
+        if class_target.startswith("ec:"):
+            ec = get_object_or_404(EnglishClass, pk=class_target[3:])
+            selected = list(base_qs.filter(english_memberships__english_class=ec, english_memberships__end_at__isnull=True).distinct())
+        elif class_target.startswith("sc:"):
+            sc = get_object_or_404(SchoolClass, pk=class_target[3:])
+            selected = list(base_qs.filter(school_memberships__school_class=sc, school_memberships__end_at__isnull=True).distinct())
+        else:
+            messages.error(request, "Vui lòng chọn một lớp.")
+            return redirect("owner_students")
+        regenerate = request.POST.get("regenerate_all") == "1"
+    elif scope == "school":
+        school_id = request.POST.get("school_id", "").strip()
+        if not school_id:
+            messages.error(request, "Vui lòng chọn một trường.")
+            return redirect("owner_students")
+        school = get_object_or_404(School, pk=school_id)
+        selected = list(base_qs.filter(school_memberships__school_class__school=school, school_memberships__end_at__isnull=True).distinct())
+        regenerate = request.POST.get("regenerate_all") == "1"
+    else:
+        messages.error(request, "Phạm vi tạo mã không hợp lệ.")
+        return redirect("owner_students")
+
+    if not selected:
+        messages.warning(request, "Không có học sinh đang học nào trong phạm vi đã chọn.")
+        return redirect("owner_students")
+
+    res = bulk_issue_codes(selected, regenerate_existing=regenerate, actor=request.user)
+    if res["issued"] == 0:
+        messages.info(request, f"Không tạo thêm mã mới (đã giữ nguyên mã cũ của {res['skipped']} học sinh).")
+    elif res["skipped"] > 0:
+        messages.success(request, f"Đã tạo mã đăng nhập cho {res['issued']} học sinh (giữ nguyên mã cũ của {res['skipped']} học sinh).")
+    else:
+        messages.success(request, f"Đã tạo mã đăng nhập cho {res['issued']} học sinh.")
+    return redirect("owner_students")
 
 
 @never_cache

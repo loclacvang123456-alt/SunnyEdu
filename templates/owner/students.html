@@ -7,6 +7,14 @@
     <p>Quản lý danh sách học sinh, lớp tiếng Anh và lớp chính khóa.</p>
   </div>
   <div class="inline-form">
+    <button type="button" class="button primary st-action-btn" data-modal-open="modal-bulk-codes" title="Tạo mã hàng loạt" aria-label="Tạo mã hàng loạt">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="3" y="3" width="7" height="7" rx="1"/>
+        <rect x="14" y="3" width="7" height="7" rx="1"/>
+        <rect x="3" y="14" width="7" height="7" rx="1"/>
+        <path d="M14 14h3v3h-3zM17 17h4v4M21 14v.01M14 21v.01"/>
+      </svg>
+    </button>
     <button type="button" class="button primary st-action-btn" data-modal-open="modal-export-codes" title="Xuất Excel mã đăng nhập" aria-label="Xuất Excel mã đăng nhập">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
@@ -604,6 +612,82 @@
         });
       });
     }
+
+    const bulkForm = document.getElementById('form-bulk-codes');
+    if (bulkForm) {
+      const scopeMissing = document.getElementById('bulk-scope-missing');
+      const scopeIndiv = document.getElementById('bulk-scope-individual');
+      const scopeClass = document.getElementById('bulk-scope-class');
+      const scopeSchool = document.getElementById('bulk-scope-school');
+      const classSelectBulk = document.getElementById('bulk-class-target');
+      const schoolSelectBulk = document.getElementById('bulk-school-target');
+      const warnBox = document.getElementById('bulk-existing-warning');
+      const warnText = document.getElementById('bulk-existing-warning-text');
+      const bulkSearch = document.getElementById('bulk-student-search');
+      const bulkItems = Array.from(bulkForm.querySelectorAll('[data-bulk-student-item]'));
+
+      function syncBulkWarning() {
+        const scope = bulkForm.querySelector('input[name="scope"]:checked')?.value || 'missing';
+        let opt = null;
+        if (scope === 'class' && classSelectBulk) opt = classSelectBulk.selectedOptions[0];
+        if (scope === 'school' && schoolSelectBulk) opt = schoolSelectBulk.selectedOptions[0];
+        const total = opt ? parseInt(opt.dataset.total || '0', 10) : 0;
+        const coded = opt ? parseInt(opt.dataset.coded || '0', 10) : 0;
+        if (warnBox && warnText && (scope === 'class' || scope === 'school') && coded > 0) {
+          warnText.textContent = `Cảnh báo: Đã có ${coded} / ${total} học sinh có mã đăng nhập. Bạn có muốn tạo lại mã cho tất cả không?`;
+          warnBox.hidden = false;
+        } else if (warnBox) {
+          warnBox.hidden = true;
+          const keepRadio = bulkForm.querySelector('input[name="regenerate_all"][value="0"]');
+          if (keepRadio) keepRadio.checked = true;
+        }
+      }
+
+      function syncBulkScope() {
+        const scope = bulkForm.querySelector('input[name="scope"]:checked')?.value || 'missing';
+        if (scopeMissing) scopeMissing.hidden = scope !== 'missing';
+        if (scopeIndiv) scopeIndiv.hidden = scope !== 'individual';
+        if (scopeClass) scopeClass.hidden = scope !== 'class';
+        if (scopeSchool) scopeSchool.hidden = scope !== 'school';
+        syncBulkWarning();
+      }
+
+      bulkForm.querySelectorAll('input[name="scope"]').forEach((r) => r.addEventListener('change', syncBulkScope));
+      classSelectBulk?.addEventListener('change', syncBulkWarning);
+      schoolSelectBulk?.addEventListener('change', syncBulkWarning);
+      syncBulkScope();
+
+      if (bulkSearch) {
+        bulkSearch.addEventListener('input', () => {
+          const q = bulkSearch.value.trim().toLowerCase();
+          bulkItems.forEach((el) => {
+            el.hidden = q !== '' && !el.dataset.searchText.includes(q);
+          });
+        });
+      }
+      document.getElementById('btn-bulk-select-missing')?.addEventListener('click', () => {
+        bulkItems.forEach((el) => {
+          if (!el.hidden) {
+            const cb = el.querySelector('input[type="checkbox"]');
+            if (cb) cb.checked = el.dataset.hasCode === '0';
+          }
+        });
+      });
+      document.getElementById('btn-bulk-select-all')?.addEventListener('click', () => {
+        bulkItems.forEach((el) => {
+          if (!el.hidden) {
+            const cb = el.querySelector('input[type="checkbox"]');
+            if (cb) cb.checked = true;
+          }
+        });
+      });
+      document.getElementById('btn-bulk-clear-all')?.addEventListener('click', () => {
+        bulkItems.forEach((el) => {
+          const cb = el.querySelector('input[type="checkbox"]');
+          if (cb) cb.checked = false;
+        });
+      });
+    }
   });
 </script>
 
@@ -679,6 +763,118 @@
       <div class="modal-footer">
         <button type="button" class="button secondary" data-modal-close>Hủy</button>
         <button type="submit" class="button primary">Xuất file Excel (.xlsx)</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div id="modal-bulk-codes" class="modal-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="modal-bulk-codes-title">
+  <div class="modal-panel modal-sm">
+    <div class="modal-header">
+      <h2 id="modal-bulk-codes-title">Tạo mã đăng nhập hàng loạt</h2>
+      <button type="button" class="modal-close" data-modal-close aria-label="Đóng">✕</button>
+    </div>
+    <form method="post" action="{% url 'owner_student_codes_bulk_issue' %}" id="form-bulk-codes">
+      {% csrf_token %}
+      <div class="modal-body">
+        <div class="field-group">
+          <label>Chọn phạm vi tạo mã</label>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px 12px;margin-top:6px">
+            <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-weight:500">
+              <input type="radio" name="scope" value="missing" checked> Chưa có mã ({{ missing_code_count }})
+            </label>
+            <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-weight:500">
+              <input type="radio" name="scope" value="individual"> Học sinh lẻ
+            </label>
+            <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-weight:500">
+              <input type="radio" name="scope" value="class"> Theo lớp
+            </label>
+            <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-weight:500">
+              <input type="radio" name="scope" value="school"> Theo trường
+            </label>
+          </div>
+        </div>
+
+        <div id="bulk-scope-missing" class="field-group" style="margin-bottom:0">
+          {% if missing_code_count %}
+            <p class="hint" style="margin:0">Hệ thống sẽ cấp mã mới cho <strong>{{ missing_code_count }}</strong> học sinh đang học chưa có mã đăng nhập.</p>
+          {% else %}
+            <p class="hint" style="margin:0">Tất cả học sinh đang học đều đã có mã đăng nhập.</p>
+          {% endif %}
+        </div>
+
+        <div id="bulk-scope-individual" class="field-group" hidden style="margin-bottom:0">
+          <label for="bulk-student-search">Chọn học sinh</label>
+          <input id="bulk-student-search" type="search" placeholder="Tìm theo tên hoặc mã HS..." style="margin-bottom:8px">
+          <div style="display:flex;gap:8px;margin-bottom:8px;flex-wrap:wrap">
+            <button type="button" class="text-button" id="btn-bulk-select-missing" style="padding:2px 6px;min-height:auto;font-size:13px">Chọn chưa có mã</button>
+            <button type="button" class="text-button" id="btn-bulk-select-all" style="padding:2px 6px;min-height:auto;font-size:13px">Chọn tất cả</button>
+            <button type="button" class="text-button" id="btn-bulk-clear-all" style="padding:2px 6px;min-height:auto;font-size:13px">Bỏ chọn</button>
+          </div>
+          <div style="max-height:220px;overflow-y:auto;border:1px solid var(--line, #e2e8f0);border-radius:8px;padding:8px 10px;display:flex;flex-direction:column;gap:6px">
+            {% for s in all_active_students %}
+              <label data-bulk-student-item data-has-code="{% if s.has_code %}1{% else %}0{% endif %}" data-search-text="{{ s.display_name|lower }} {{ s.student_profile.student_ref|default:''|lower }}" style="display:flex;align-items:center;justify-content:space-between;gap:8px;cursor:pointer;font-size:14px">
+                <span style="display:inline-flex;align-items:center;gap:8px">
+                  <input type="checkbox" name="student_ids" value="{{ s.id }}">
+                  <span><strong>{{ s.display_name }}</strong> <small class="muted">({{ s.student_profile.student_ref|default:"—" }})</small></span>
+                </span>
+                {% if s.has_code %}<span class="pill pill-success" style="font-size:11px;padding:1px 6px">Đã có mã</span>{% else %}<span class="pill pill-warning" style="font-size:11px;padding:1px 6px">Chưa có</span>{% endif %}
+              </label>
+            {% empty %}
+              <span class="muted">Chưa có học sinh đang học.</span>
+            {% endfor %}
+          </div>
+          <p class="hint" style="margin:6px 0 0">Học sinh được chọn sẽ được cấp mã mới (nếu đã có mã thì mã cũ sẽ bị thu hồi).</p>
+        </div>
+
+        <div id="bulk-scope-class" class="field-group" hidden>
+          <label for="bulk-class-target">Chọn lớp</label>
+          <select id="bulk-class-target" name="class_target">
+            <option value="" data-total="0" data-coded="0">-- Chọn một lớp --</option>
+            {% if english_classes %}
+              <optgroup label="Lớp tiếng Anh">
+                {% for ec in english_classes %}
+                  <option value="ec:{{ ec.id }}" data-total="{{ ec.active_total }}" data-coded="{{ ec.coded_count }}">{{ ec.name }} ({{ ec.code }}) — {{ ec.active_total }} HS</option>
+                {% endfor %}
+              </optgroup>
+            {% endif %}
+            {% if school_classes %}
+              <optgroup label="Lớp chính khóa">
+                {% for sc in school_classes %}
+                  <option value="sc:{{ sc.id }}" data-total="{{ sc.active_total }}" data-coded="{{ sc.coded_count }}">{{ sc.school.name }}{% if sc.name != 'Chung' %} - {{ sc.name }}{% endif %} ({{ sc.school_year }}) — {{ sc.active_total }} HS</option>
+                {% endfor %}
+              </optgroup>
+            {% endif %}
+          </select>
+        </div>
+
+        <div id="bulk-scope-school" class="field-group" hidden>
+          <label for="bulk-school-target">Chọn trường</label>
+          <select id="bulk-school-target" name="school_id">
+            <option value="" data-total="0" data-coded="0">-- Chọn một trường --</option>
+            {% for sch in schools %}
+              <option value="{{ sch.id }}" data-total="{{ sch.active_total }}" data-coded="{{ sch.coded_count }}">{{ sch.name }} — {{ sch.active_total }} HS</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div id="bulk-existing-warning" hidden style="background:#fff7ed;border:1px solid #fdba74;border-radius:8px;padding:10px 12px;margin-top:8px">
+          <p id="bulk-existing-warning-text" style="margin:0 0 8px;font-weight:600;color:#9a3412;font-size:13px"></p>
+          <div style="display:flex;flex-direction:column;gap:6px;font-size:13px">
+            <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;font-weight:500">
+              <input type="radio" name="regenerate_all" value="0" checked style="margin-top:3px">
+              <span>Không — Chỉ tạo mã cho học sinh chưa có mã (giữ nguyên mã cũ)</span>
+            </label>
+            <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;font-weight:500">
+              <input type="radio" name="regenerate_all" value="1" style="margin-top:3px">
+              <span>Có — Tạo lại mã cho tất cả học sinh trong lớp/trường này (thu hồi mã cũ)</span>
+            </label>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="button secondary" data-modal-close>Hủy</button>
+        <button type="submit" class="button primary">Tạo mã đăng nhập</button>
       </div>
     </form>
   </div>

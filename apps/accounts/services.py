@@ -65,6 +65,25 @@ def _ascii_slug(text):
     return slugify(cleaned, allow_unicode=False) or "hoc-sinh"
 
 
+def bulk_issue_codes(students, regenerate_existing=False, actor=None):
+    """Cấp mã đăng nhập hàng loạt cho danh sách học sinh đang hoạt động."""
+    students = [s for s in students if s.status == User.Status.ACTIVE]
+    if not students:
+        return {"issued": 0, "skipped": 0}
+    coded_ids = set(
+        AccessCode.objects.filter(student__in=students, revoked_at__isnull=True).values_list("student_id", flat=True)
+    )
+    issued = 0
+    skipped = 0
+    for student in students:
+        if student.id in coded_ids and not regenerate_existing:
+            skipped += 1
+            continue
+        rotate_code(student, actor=actor)
+        issued += 1
+    return {"issued": issued, "skipped": skipped}
+
+
 def build_student_codes_xlsx(students, base_url, filename_stem, auto_issue=False, actor=None):
     """Xuất danh sách mã đăng nhập và liên kết học sinh ra tệp Excel (.xlsx)."""
     from openpyxl import Workbook

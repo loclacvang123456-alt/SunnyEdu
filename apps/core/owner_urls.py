@@ -6,6 +6,7 @@ urlpatterns = [
     path("students/", owner_views.students, name="owner_students"),
     path("students/template/", owner_views.student_import_template, name="owner_student_template"),
     path("students/export-codes/", owner_views.student_codes_export, name="owner_student_codes_export"),
+    path("students/bulk-codes/", owner_views.student_codes_bulk_issue, name="owner_student_codes_bulk_issue"),
     path("students/<uuid:student_id>/", owner_views.student_detail, name="owner_student_detail"),
     path("courses/", owner_course_views.courses, name="owner_courses"),
     path("courses/<uuid:course_id>/", owner_course_views.course_detail, name="owner_course_detail"),
