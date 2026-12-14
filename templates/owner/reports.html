@@ -22,7 +22,7 @@
 {% include "owner/_export_scores.html" %}
 
 <section class="panel" style="margin-bottom:24px">
-  <form method="get" class="report-filter-form" id="report-filter-form">
+  <form method="get" class="report-filter-form" id="report-filter-form" data-ajax-search="#reports-results">
     <input type="hidden" name="view" value="{{ view_mode }}">
     <div class="report-filter-bar">
       <button type="button" class="button primary st-action-btn report-filter-toggle{% if filters.school_id or filters.grade or filters.school_class_id or filters.english_class_id %} is-active{% endif %}" id="report-filter-toggle" aria-expanded="false" aria-controls="report-filter-drawer" data-has-filters="{% if filters.school_id or filters.grade or filters.school_class_id or filters.english_class_id %}1{% else %}0{% endif %}" title="Bộ lọc" aria-label="Bộ lọc">
@@ -88,9 +88,10 @@
   {% if error_msg %}<p class="error">{{ error_msg }}</p>{% endif %}
 </section>
 
+<div id="reports-results">
 <div class="tabs" role="navigation" aria-label="Chế độ xem báo cáo">
-  <a href="?view=general&from={{ filters.from|urlencode }}&to={{ filters.to|urlencode }}&school_id={{ filters.school_id|urlencode }}&grade={{ filters.grade|urlencode }}&school_class_id={{ filters.school_class_id|urlencode }}&english_class_id={{ filters.english_class_id|urlencode }}&q={{ filters.q|urlencode }}" {% if view_mode != 'ielts' %}aria-current="page"{% endif %}>Đánh giá từng học sinh{% if report %} ({{ report.students|length }}){% endif %}</a>
-  <a href="?view=ielts&from={{ filters.from|urlencode }}&to={{ filters.to|urlencode }}&school_id={{ filters.school_id|urlencode }}&grade={{ filters.grade|urlencode }}&school_class_id={{ filters.school_class_id|urlencode }}&english_class_id={{ filters.english_class_id|urlencode }}&q={{ filters.q|urlencode }}" {% if view_mode == 'ielts' %}aria-current="page"{% endif %}>Theo dõi IELTS (4 kỹ năng){% if report %} ({{ report.ielts_students|length }}){% endif %}</a>
+  <a data-ajax-link href="?view=general&from={{ filters.from|urlencode }}&to={{ filters.to|urlencode }}&school_id={{ filters.school_id|urlencode }}&grade={{ filters.grade|urlencode }}&school_class_id={{ filters.school_class_id|urlencode }}&english_class_id={{ filters.english_class_id|urlencode }}&q={{ filters.q|urlencode }}" {% if view_mode != 'ielts' %}aria-current="page"{% endif %}>Đánh giá từng học sinh{% if report %} ({{ report.students|length }}){% endif %}</a>
+  <a data-ajax-link href="?view=ielts&from={{ filters.from|urlencode }}&to={{ filters.to|urlencode }}&school_id={{ filters.school_id|urlencode }}&grade={{ filters.grade|urlencode }}&school_class_id={{ filters.school_class_id|urlencode }}&english_class_id={{ filters.english_class_id|urlencode }}&q={{ filters.q|urlencode }}" {% if view_mode == 'ielts' %}aria-current="page"{% endif %}>Theo dõi IELTS (4 kỹ năng){% if report %} ({{ report.ielts_students|length }}){% endif %}</a>
 </div>
 
 {% if report %}
@@ -195,5 +196,6 @@
     {% endif %}
   {% endif %}
 {% endif %}
+</div>
 <script type="application/json" id="report-school-classes">{{ all_school_classes_json|safe }}</script>
 {% endblock %}

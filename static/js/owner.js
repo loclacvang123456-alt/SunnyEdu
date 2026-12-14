@@ -1157,62 +1157,277 @@ initReportFilters();
 initRankingScope();
 initKeywordPatternAnalyzer();
 initQuestionLogModal();
+initAjaxSearch();
 initExamDrive();
 
-function initExamDrive() {
-  const drive = document.querySelector("[data-exam-drive]");
-  if (!drive) return;
+function initAjaxSearch() {
+  const forms = Array.from(document.querySelectorAll("form[data-ajax-search]"));
+  if (!forms.length) return;
 
-  const moveUrl = drive.dataset.moveUrl;
-  const currentFolderId = drive.dataset.currentFolderId || "";
+  const stateMap = new WeakMap();
 
-  // Auto-submit toolbar selects
-  document.querySelectorAll("[data-drive-autosubmit]").forEach((sel) => {
-    sel.addEventListener("change", () => {
-      sel.closest("form")?.submit();
+  function buildFormUrl(form) {
+    const base = new URL(form.getAttribute("action") || window.location.pathname, window.location.origin);
+    const params = new URLSearchParams();
+    const fd = new FormData(form);
+    for (const [k, v] of fd.entries()) {
+      const val = String(v);
+      if (k === "page") continue;
+      if (val !== "" || k === "tab") params.set(k, val);
+    }
+    const qs = params.toString();
+    return qs ? `${base.pathname}?${qs}` : base.pathname;
+  }
+
+  async function runAjaxLoad(form, url, { pushHistory = false, replaceHistory = false } = {}) {
+    const targetSelector = form.dataset.ajaxSearch;
+    const target = targetSelector ? document.querySelector(targetSelector) : null;
+    if (!target) {
+      window.location.href = url;
+      return;
+    }
+
+    let st = stateMap.get(form);
+    if (!st) {
+      st = { controller: null, timer: null };
+      stateMap.set(form, st);
+    }
+    if (st.controller) st.controller.abort();
+    const controller = new AbortController();
+    st.controller = controller;
+
+    target.classList.add("is-ajax-loading");
+    try {
+      const res = await fetch(url, {
+        headers: { "X-Requested-With": "XMLHttpRequest" },
+        signal: controller.signal,
+      });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const html = await res.text();
+      const doc = new DOMParser().parseFromString(html, "text/html");
+      const nextTarget = doc.querySelector(targetSelector);
+      if (!nextTarget) {
+        window.location.href = url;
+        return;
+      }
+
+      target.innerHTML = nextTarget.innerHTML;
+      for (const attr of Array.from(nextTarget.attributes)) {
+        if (attr.name.startsWith("data-")) {
+          target.setAttribute(attr.name, attr.value);
+        }
+      }
+
+      if (pushHistory) {
+        window.history.pushState({ ajaxSearch: targetSelector }, "", url);
+      } else if (replaceHistory) {
+        window.history.replaceState({ ajaxSearch: targetSelector }, "", url);
+      }
+
+      target.querySelectorAll("table[data-sortable-table][data-page-size]").forEach((table) => {
+        applyTablePagination(table, true);
+      });
+      initActionButtonLabels();
+
+      document.dispatchEvent(
+        new CustomEvent("owner:ajax-swapped", { detail: { form, target, url, doc } })
+      );
+    } catch (err) {
+      if (err && err.name === "AbortError") return;
+      window.location.href = url;
+    } finally {
+      if (st.controller === controller) {
+        target.classList.remove("is-ajax-loading");
+      }
+    }
+  }
+
+  window.ownerAjaxSearchLoad = runAjaxLoad;
+
+  forms.forEach((form) => {
+    const targetSelector = form.dataset.ajaxSearch;
+
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const st = stateMap.get(form);
+      if (st?.timer) clearTimeout(st.timer);
+      runAjaxLoad(form, buildFormUrl(form), { replaceHistory: true });
     });
-  });
 
-  // Remember preferred view mode
-  document.querySelectorAll("[data-drive-view-link]").forEach((link) => {
-    link.addEventListener("click", () => {
+    form.addEventListener("input", (e) => {
+      const inp = e.target.closest('input[type="search"]');
+      if (!inp) return;
+      let st = stateMap.get(form);
+      if (!st) {
+        st = { controller: null, timer: null };
+        stateMap.set(form, st);
+      }
+      clearTimeout(st.timer);
+      st.timer = setTimeout(() => {
+        runAjaxLoad(form, buildFormUrl(form), { replaceHistory: true });
+      }, 260);
+    });
+
+    form.addEventListener("change", (e) => {
+      const ctrl = e.target.closest('select, input[type="date"]');
+      if (!ctrl) return;
+      const st = stateMap.get(form);
+      if (st?.timer) clearTimeout(st.timer);
+      runAjaxLoad(form, buildFormUrl(form), { replaceHistory: true });
+    });
+
+    // Intercept AJAX links inside target (pagination, folders, breadcrumbs, report tabs)
+    document.addEventListener("click", (e) => {
+      const link = e.target.closest("a[data-ajax-link], .table-pagination a");
+      if (!link) return;
+      const target = targetSelector ? document.querySelector(targetSelector) : null;
+      if (!target || (!target.contains(link) && !form.contains(link))) return;
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || link.hasAttribute("download")) return;
+      e.preventDefault();
+
+      // Sync form inputs from clicked link URL before loading
       try {
-        localStorage.setItem("eduweb_exams_view", link.dataset.driveViewLink || "grid");
+        const parsed = new URL(link.href, window.location.origin);
+        const searchInp = form.querySelector('input[type="search"][name="q"]');
+        if (searchInp) searchInp.value = parsed.searchParams.get("q") || "";
+        const viewInp = form.querySelector('input[name="view"]');
+        if (viewInp && parsed.searchParams.has("view")) {
+          viewInp.value = parsed.searchParams.get("view") || "";
+        }
+        const folderInp = form.querySelector('input[name="folder"]');
+        if (folderInp) folderInp.value = parsed.searchParams.get("folder") || "";
       } catch {}
+
+      runAjaxLoad(form, link.href, { pushHistory: true });
     });
   });
 
-  // Rename folder modal
-  document.querySelectorAll("[data-folder-rename]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const modal = document.getElementById("modal-rename-folder");
-      const idInput = document.getElementById("rename-folder-id");
-      const nameInput = document.getElementById("rename-folder-name");
-      if (!modal || !idInput || !nameInput) return;
-      idInput.value = btn.dataset.folderId || "";
-      nameInput.value = btn.dataset.folderName || "";
-      modal.hidden = false;
-      nameInput.focus();
-      nameInput.select();
+  window.addEventListener("popstate", () => {
+    forms.forEach((form) => {
+      const params = new URLSearchParams(window.location.search);
+      form.querySelectorAll("input[name], select[name]").forEach((el) => {
+        if (el.type === "hidden" && el.name === "tab") return;
+        if (params.has(el.name)) {
+          el.value = params.get(el.name) || "";
+        } else if (el.type === "search" || el.name === "folder") {
+          el.value = "";
+        }
+      });
+      runAjaxLoad(form, window.location.href, { pushHistory: false, replaceHistory: false });
     });
   });
+}
 
-  // Move item modal
-  document.querySelectorAll("[data-drive-move]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const modal = document.getElementById("modal-move-item");
-      const typeInput = document.getElementById("move-item-type");
-      const idInput = document.getElementById("move-item-id");
-      const labelEl = document.getElementById("move-item-label");
-      const targetSelect = document.getElementById("move-target-folder");
-      if (!modal || !typeInput || !idInput || !targetSelect) return;
-      typeInput.value = btn.dataset.itemType || "exam";
-      idInput.value = btn.dataset.itemId || "";
-      if (labelEl) labelEl.textContent = btn.dataset.itemName || "";
-      targetSelect.value = btn.dataset.currentParent || "";
-      modal.hidden = false;
-      targetSelect.focus();
+function initExamDrive() {
+  const initialDrive = document.querySelector("[data-exam-drive]");
+  if (!initialDrive) return;
+
+  // Collapsed 3-dot action menu (smart fixed positioning so it's never clipped)
+  function closeAllDriveMenus() {
+    document.querySelectorAll(".drive-menu-popover:not([hidden])").forEach((pop) => {
+      pop.hidden = true;
+      const trig = pop.closest(".drive-menu")?.querySelector("[data-drive-menu-toggle]");
+      if (trig) trig.setAttribute("aria-expanded", "false");
     });
+  }
+
+  document.addEventListener("click", (e) => {
+    const trigger = e.target.closest("[data-drive-menu-toggle]");
+    if (trigger) {
+      e.preventDefault();
+      e.stopPropagation();
+      const menu = trigger.closest(".drive-menu");
+      const popover = menu?.querySelector(".drive-menu-popover");
+      if (!popover) return;
+      const willOpen = popover.hidden;
+      closeAllDriveMenus();
+      if (!willOpen) return;
+
+      popover.hidden = false;
+      trigger.setAttribute("aria-expanded", "true");
+      const rect = trigger.getBoundingClientRect();
+      const popRect = popover.getBoundingClientRect();
+      let left = rect.right - popRect.width;
+      left = Math.max(8, Math.min(left, window.innerWidth - popRect.width - 8));
+      let top = rect.bottom + 6;
+      if (top + popRect.height + 8 > window.innerHeight) {
+        top = Math.max(8, rect.top - popRect.height - 6);
+      }
+      popover.style.left = `${Math.round(left)}px`;
+      popover.style.top = `${Math.round(top)}px`;
+      return;
+    }
+
+    if (e.target.closest(".drive-menu-item")) {
+      closeAllDriveMenus();
+      return;
+    }
+
+    if (!e.target.closest(".drive-menu-popover")) {
+      closeAllDriveMenus();
+    }
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closeAllDriveMenus();
+  });
+  window.addEventListener("scroll", closeAllDriveMenus, true);
+  window.addEventListener("resize", closeAllDriveMenus);
+
+  // Remember preferred view mode & switch via AJAX
+  document.addEventListener("click", (e) => {
+    const link = e.target.closest("[data-drive-view-link]");
+    if (!link) return;
+    const mode = link.dataset.driveViewLink || "grid";
+    try {
+      localStorage.setItem("eduweb_exams_view", mode);
+    } catch {}
+    const form = document.getElementById("drive-toolbar-form");
+    const viewInput = document.getElementById("drive-view-input");
+    if (form && viewInput && typeof window.ownerAjaxSearchLoad === "function") {
+      e.preventDefault();
+      viewInput.value = mode;
+      document.querySelectorAll("[data-drive-view-link]").forEach((btn) => {
+        btn.classList.toggle("is-active", btn.dataset.driveViewLink === mode);
+      });
+      const url = new URL(window.location.href);
+      url.searchParams.set("view", mode);
+      url.searchParams.delete("page");
+      window.ownerAjaxSearchLoad(form, url.pathname + url.search, { pushHistory: true });
+    }
+  });
+
+  // Delegated Rename folder modal
+  document.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-folder-rename]");
+    if (!btn) return;
+    const modal = document.getElementById("modal-rename-folder");
+    const idInput = document.getElementById("rename-folder-id");
+    const nameInput = document.getElementById("rename-folder-name");
+    if (!modal || !idInput || !nameInput) return;
+    idInput.value = btn.dataset.folderId || "";
+    nameInput.value = btn.dataset.folderName || "";
+    modal.hidden = false;
+    nameInput.focus();
+    nameInput.select();
+  });
+
+  // Delegated Move item modal
+  document.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-drive-move]");
+    if (!btn) return;
+    const modal = document.getElementById("modal-move-item");
+    const typeInput = document.getElementById("move-item-type");
+    const idInput = document.getElementById("move-item-id");
+    const labelEl = document.getElementById("move-item-label");
+    const targetSelect = document.getElementById("move-target-folder");
+    if (!modal || !typeInput || !idInput || !targetSelect) return;
+    typeInput.value = btn.dataset.itemType || "exam";
+    idInput.value = btn.dataset.itemId || "";
+    if (labelEl) labelEl.textContent = btn.dataset.itemName || "";
+    targetSelect.value = btn.dataset.currentParent || "";
+    modal.hidden = false;
+    targetSelect.focus();
   });
 
   function showToast(msg, isError = false) {
@@ -1233,97 +1448,137 @@ function initExamDrive() {
     }, 3200);
   }
 
-  let dragPayload = null;
-  let draggedEl = null;
+  function bindDriveDragAndDrop(drive) {
+    if (!drive) return;
+    const moveUrl = drive.dataset.moveUrl;
+    const currentFolderId = drive.dataset.currentFolderId || "";
+    let dragPayload = null;
+    let draggedEl = null;
 
-  drive.querySelectorAll("[data-drag-type]").forEach((item) => {
-    item.addEventListener("dragstart", (e) => {
-      dragPayload = {
-        item_type: item.dataset.dragType,
-        item_id: item.dataset.dragId,
-        item_name: item.dataset.dragName || "",
-      };
-      draggedEl = item;
-      item.classList.add("is-dragging");
-      if (e.dataTransfer) {
-        e.dataTransfer.effectAllowed = "move";
-        e.dataTransfer.setData("text/plain", JSON.stringify(dragPayload));
-      }
+    drive.querySelectorAll("[data-drag-type]").forEach((item) => {
+      item.addEventListener("dragstart", (e) => {
+        dragPayload = {
+          item_type: item.dataset.dragType,
+          item_id: item.dataset.dragId,
+          item_name: item.dataset.dragName || "",
+        };
+        draggedEl = item;
+        item.classList.add("is-dragging");
+        if (e.dataTransfer) {
+          e.dataTransfer.effectAllowed = "move";
+          e.dataTransfer.setData("text/plain", JSON.stringify(dragPayload));
+        }
+      });
+
+      item.addEventListener("dragend", () => {
+        item.classList.remove("is-dragging");
+        drive.querySelectorAll(".is-drop-target").forEach((el) => el.classList.remove("is-drop-target"));
+        dragPayload = null;
+        draggedEl = null;
+      });
     });
 
-    item.addEventListener("dragend", () => {
-      item.classList.remove("is-dragging");
-      drive.querySelectorAll(".is-drop-target").forEach((el) => el.classList.remove("is-drop-target"));
-      dragPayload = null;
-      draggedEl = null;
-    });
-  });
+    drive.querySelectorAll("[data-drop-folder-id]").forEach((target) => {
+      target.addEventListener("dragover", (e) => {
+        if (!dragPayload) return;
+        const targetId = target.dataset.dropFolderId || "";
+        if (dragPayload.item_type === "folder" && dragPayload.item_id === targetId) return;
+        if (targetId === currentFolderId && !new URLSearchParams(window.location.search).get("q")) return;
+        e.preventDefault();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+        target.classList.add("is-drop-target");
+      });
 
-  drive.querySelectorAll("[data-drop-folder-id]").forEach((target) => {
-    target.addEventListener("dragover", (e) => {
-      if (!dragPayload) return;
-      const targetId = target.dataset.dropFolderId || "";
-      if (dragPayload.item_type === "folder" && dragPayload.item_id === targetId) return;
-      if (targetId === currentFolderId && !new URLSearchParams(window.location.search).get("q")) return;
-      e.preventDefault();
-      if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
-      target.classList.add("is-drop-target");
-    });
+      target.addEventListener("dragleave", (e) => {
+        if (!target.contains(e.relatedTarget)) {
+          target.classList.remove("is-drop-target");
+        }
+      });
 
-    target.addEventListener("dragleave", (e) => {
-      if (!target.contains(e.relatedTarget)) {
+      target.addEventListener("drop", async (e) => {
+        e.preventDefault();
         target.classList.remove("is-drop-target");
-      }
+        if (!dragPayload || !moveUrl) return;
+        const targetId = target.dataset.dropFolderId || "";
+        if (dragPayload.item_type === "folder" && dragPayload.item_id === targetId) return;
+        if (targetId === currentFolderId && !new URLSearchParams(window.location.search).get("q")) return;
+
+        const payload = {
+          item_type: dragPayload.item_type,
+          item_id: dragPayload.item_id,
+          target_folder_id: targetId || null,
+        };
+        const movingEl = draggedEl;
+
+        try {
+          const res = await fetch(moveUrl, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "X-CSRFToken": csrfToken(),
+              "X-Requested-With": "XMLHttpRequest",
+            },
+            body: JSON.stringify(payload),
+          });
+          const data = await res.json();
+          if (!res.ok || !data.ok) {
+            showToast(data.error || "Không thể chuyển mục này.", true);
+            return;
+          }
+          if (movingEl && targetId !== currentFolderId) {
+            movingEl.remove();
+          }
+          const countEl = target.querySelector("[data-folder-count-text]");
+          if (countEl) {
+            let exCount = parseInt(countEl.dataset.examCount || "0", 10);
+            let subCount = parseInt(countEl.dataset.subfolderCount || "0", 10);
+            if (payload.item_type === "exam") exCount += 1;
+            else subCount += 1;
+            countEl.dataset.examCount = String(exCount);
+            countEl.dataset.subfolderCount = String(subCount);
+            countEl.textContent = `${exCount} đề${subCount ? ` · ${subCount} thư mục` : ""}`;
+          }
+          showToast(data.message || "Đã chuyển thành công.");
+        } catch {
+          showToast("Lỗi kết nối khi chuyển mục.", true);
+        }
+      });
+    });
+  }
+
+  bindDriveDragAndDrop(initialDrive);
+
+  document.addEventListener("owner:ajax-swapped", (e) => {
+    const { target, doc } = e.detail || {};
+    if (!target || target.id !== "exam-drive-results") return;
+
+    const curFolderId = target.dataset.currentFolderId || "";
+    const folderInput = document.getElementById("drive-folder-input");
+    if (folderInput) folderInput.value = curFolderId;
+
+    // Sync hidden folder/parent inputs in Drive modals
+    document.querySelectorAll('#modal-create-folder input[name="parent_id"], #modal-create-folder input[name="current_folder_id"], #modal-rename-folder input[name="current_folder_id"], #modal-move-item input[name="current_folder_id"], #modal-create-exam input[name="folder_id"]').forEach((inp) => {
+      inp.value = curFolderId;
     });
 
-    target.addEventListener("drop", async (e) => {
-      e.preventDefault();
-      target.classList.remove("is-drop-target");
-      if (!dragPayload || !moveUrl) return;
-      const targetId = target.dataset.dropFolderId || "";
-      if (dragPayload.item_type === "folder" && dragPayload.item_id === targetId) return;
-      if (targetId === currentFolderId && !new URLSearchParams(window.location.search).get("q")) return;
+    // Sync view mode & clear-search button
+    const nextView = doc?.getElementById("drive-view-input")?.value;
+    const viewInput = document.getElementById("drive-view-input");
+    if (nextView && viewInput) {
+      viewInput.value = nextView;
+      document.querySelectorAll("[data-drive-view-link]").forEach((btn) => {
+        btn.classList.toggle("is-active", btn.dataset.driveViewLink === nextView);
+      });
+    }
 
-      const payload = {
-        item_type: dragPayload.item_type,
-        item_id: dragPayload.item_id,
-        target_folder_id: targetId || null,
-      };
-      const movingEl = draggedEl;
+    const clearBtn = document.getElementById("drive-clear-search");
+    const nextClearBtn = doc?.getElementById("drive-clear-search");
+    if (clearBtn && nextClearBtn) {
+      clearBtn.hidden = nextClearBtn.hidden;
+      clearBtn.href = nextClearBtn.getAttribute("href") || clearBtn.href;
+    }
 
-      try {
-        const res = await fetch(moveUrl, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "X-CSRFToken": csrfToken(),
-            "X-Requested-With": "XMLHttpRequest",
-          },
-          body: JSON.stringify(payload),
-        });
-        const data = await res.json();
-        if (!res.ok || !data.ok) {
-          showToast(data.error || "Không thể chuyển mục này.", true);
-          return;
-        }
-        if (movingEl && targetId !== currentFolderId) {
-          movingEl.remove();
-        }
-        const countEl = target.querySelector("[data-folder-count-text]");
-        if (countEl) {
-          let exCount = parseInt(countEl.dataset.examCount || "0", 10);
-          let subCount = parseInt(countEl.dataset.subfolderCount || "0", 10);
-          if (payload.item_type === "exam") exCount += 1;
-          else subCount += 1;
-          countEl.dataset.examCount = String(exCount);
-          countEl.dataset.subfolderCount = String(subCount);
-          countEl.textContent = `${exCount} đề${subCount ? ` · ${subCount} thư mục` : ""}`;
-        }
-        showToast(data.message || "Đã chuyển thành công.");
-      } catch {
-        showToast("Lỗi kết nối khi chuyển mục.", true);
-      }
-    });
+    bindDriveDragAndDrop(target);
   });
 }
 

@@ -39,23 +39,21 @@
   </div>
 </header>
 
-<form method="get" class="panel drive-toolbar" id="drive-toolbar-form">
-  {% if current_folder %}<input type="hidden" name="folder" value="{{ current_folder.id }}">{% endif %}
+<form method="get" class="panel drive-toolbar" id="drive-toolbar-form" data-ajax-search="#exam-drive-results">
+  <input type="hidden" name="folder" id="drive-folder-input" value="{{ current_folder.id|default:'' }}">
   <input type="hidden" name="view" value="{{ view_mode }}" id="drive-view-input">
 
   <div class="drive-search-box">
     <label for="exam-q">Tìm thư mục hoặc đề bài</label>
     <div class="drive-search-row">
-      <input id="exam-q" type="search" name="q" value="{{ q }}" placeholder="Nhập tên thư mục hoặc tên đề...">
+      <input id="exam-q" type="search" name="q" value="{{ q }}" placeholder="Nhập tên thư mục hoặc tên đề..." autocomplete="off">
       <button type="submit" class="button primary st-action-btn" aria-label="Tìm kiếm" title="Tìm kiếm">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <circle cx="11" cy="11" r="8"/>
           <line x1="21" y1="21" x2="16.65" y2="16.65"/>
         </svg>
       </button>
-      {% if q %}
-      <a class="button secondary" href="?{% if current_folder %}folder={{ current_folder.id }}&amp;{% endif %}view={{ view_mode }}&amp;sort={{ sort }}{% if status_filter %}&amp;status={{ status_filter }}{% endif %}" style="min-height:42px;padding:8px 14px;">Xóa tìm</a>
-      {% endif %}
+      <a id="drive-clear-search" data-ajax-link class="button secondary" href="?{% if current_folder %}folder={{ current_folder.id }}&amp;{% endif %}view={{ view_mode }}&amp;sort={{ sort }}{% if status_filter %}&amp;status={{ status_filter }}{% endif %}" style="min-height:42px;padding:8px 14px;" {% if not q %}hidden{% endif %}>Xóa tìm</a>
     </div>
   </div>
 
@@ -104,12 +102,14 @@
 </form>
 
 <section class="panel drive-workspace"
+         id="exam-drive-results"
          data-exam-drive
          data-move-url="{% url 'owner_exam_drive_move' %}"
          data-current-folder-id="{{ current_folder.id|default:'' }}">
   <div class="drive-topbar">
     <nav class="drive-breadcrumbs" aria-label="Đường dẫn thư mục">
       <a class="drive-crumb {% if not current_folder and not q %}is-current{% endif %}"
+         data-ajax-link
          href="?view={{ view_mode }}&amp;sort={{ sort }}{% if status_filter %}&amp;status={{ status_filter }}{% endif %}"
          data-drop-folder-id=""
          data-drop-folder-name="Kho đề bài">
@@ -124,6 +124,7 @@
           <span class="drive-crumb is-current" data-drop-folder-id="{{ crumb.id }}" data-drop-folder-name="{{ crumb.name }}">{{ crumb.name }}</span>
         {% else %}
           <a class="drive-crumb"
+             data-ajax-link
              href="?folder={{ crumb.id }}&amp;view={{ view_mode }}&amp;sort={{ sort }}{% if status_filter %}&amp;status={{ status_filter }}{% endif %}"
              data-drop-folder-id="{{ crumb.id }}"
              data-drop-folder-name="{{ crumb.name }}">{{ crumb.name }}</a>
@@ -146,7 +147,7 @@
   {% if q %}
   <div class="drive-search-banner">
     <span>Kết quả tìm kiếm cho <strong>“{{ q }}”</strong>: <strong>{{ folder_rows|length }}</strong> thư mục, <strong>{{ exam_page.paginator.count }}</strong> đề bài.</span>
-    <a href="?{% if current_folder %}folder={{ current_folder.id }}&amp;{% endif %}view={{ view_mode }}&amp;sort={{ sort }}{% if status_filter %}&amp;status={{ status_filter }}{% endif %}">Quay lại thư mục</a>
+    <a data-ajax-link href="?{% if current_folder %}folder={{ current_folder.id }}&amp;{% endif %}view={{ view_mode }}&amp;sort={{ sort }}{% if status_filter %}&amp;status={{ status_filter }}{% endif %}">Quay lại thư mục</a>
   </div>
   {% endif %}
 
@@ -163,7 +164,7 @@
                  data-drag-name="{{ row.folder.name }}"
                  data-drop-folder-id="{{ row.folder.id }}"
                  data-drop-folder-name="{{ row.folder.name }}">
-          <a class="drive-folder-main" href="?folder={{ row.folder.id }}&amp;view={{ view_mode }}&amp;sort={{ sort }}{% if status_filter %}&amp;status={{ status_filter }}{% endif %}">
+          <a class="drive-folder-main" data-ajax-link href="?folder={{ row.folder.id }}&amp;view={{ view_mode }}&amp;sort={{ sort }}{% if status_filter %}&amp;status={{ status_filter }}{% endif %}">
             <span class="drive-folder-icon" aria-hidden="true">
               <svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor">
                 <path d="M10 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8l-2-2z"/>
@@ -177,27 +178,38 @@
               {% if q %}<span class="drive-path-badge">{{ row.path_label }}</span>{% endif %}
             </span>
           </a>
-          <div class="drive-card-actions">
-            <a class="drive-icon-btn" href="{% url 'owner_exam_folder_download' row.folder.id %}" title="Tải thư mục (.zip)" aria-label="Tải thư mục {{ row.folder.name }}">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-            </a>
-            <button type="button" class="drive-icon-btn" data-folder-rename data-folder-id="{{ row.folder.id }}" data-folder-name="{{ row.folder.name }}" title="Đổi tên" aria-label="Đổi tên thư mục">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/></svg>
+          <div class="drive-menu">
+            <button type="button" class="drive-menu-trigger" data-drive-menu-toggle aria-haspopup="menu" aria-expanded="false" aria-label="Thao tác thư mục {{ row.folder.name }}" title="Thao tác">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/>
+              </svg>
             </button>
-            <button type="button" class="drive-icon-btn" data-drive-move data-item-type="folder" data-item-id="{{ row.folder.id }}" data-item-name="{{ row.folder.name }}" data-current-parent="{{ row.folder.parent_id|default:'' }}" title="Chuyển thư mục" aria-label="Chuyển thư mục">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
-            </button>
-            <form method="post" class="inline-form" onsubmit="return confirm('Xóa thư mục &quot;{{ row.folder.name|escapejs }}&quot;? Các đề bên trong sẽ được chuyển ra thư mục cha.');">
-              {% csrf_token %}
-              <input type="hidden" name="action" value="delete_folder">
-              <input type="hidden" name="folder_id" value="{{ row.folder.id }}">
-              <input type="hidden" name="current_folder_id" value="{{ current_folder.id|default:'' }}">
-              <input type="hidden" name="view" value="{{ view_mode }}">
-              <input type="hidden" name="sort" value="{{ sort }}">
-              <button type="submit" class="drive-icon-btn is-danger" title="Xóa thư mục" aria-label="Xóa thư mục">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+            <div class="drive-menu-popover" role="menu" hidden>
+              <a class="drive-menu-item" role="menuitem" href="{% url 'owner_exam_folder_download' row.folder.id %}">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                <span>Tải thư mục (.zip)</span>
+              </a>
+              <button type="button" class="drive-menu-item" role="menuitem" data-folder-rename data-folder-id="{{ row.folder.id }}" data-folder-name="{{ row.folder.name }}">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/></svg>
+                <span>Đổi tên</span>
               </button>
-            </form>
+              <button type="button" class="drive-menu-item" role="menuitem" data-drive-move data-item-type="folder" data-item-id="{{ row.folder.id }}" data-item-name="{{ row.folder.name }}" data-current-parent="{{ row.folder.parent_id|default:'' }}">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
+                <span>Chuyển thư mục</span>
+              </button>
+              <form method="post" onsubmit="return confirm('Xóa thư mục &quot;{{ row.folder.name|escapejs }}&quot;? Các đề bên trong sẽ được chuyển ra thư mục cha.');">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="delete_folder">
+                <input type="hidden" name="folder_id" value="{{ row.folder.id }}">
+                <input type="hidden" name="current_folder_id" value="{{ current_folder.id|default:'' }}">
+                <input type="hidden" name="view" value="{{ view_mode }}">
+                <input type="hidden" name="sort" value="{{ sort }}">
+                <button type="submit" class="drive-menu-item is-danger" role="menuitem">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+                  <span>Xóa thư mục</span>
+                </button>
+              </form>
+            </div>
           </div>
         </article>
         {% endfor %}
@@ -231,6 +243,55 @@
               </span>
             {% endif %}
             <span class="drive-drag-grip" title="Kéo để chuyển vào thư mục" aria-hidden="true">⋮⋮</span>
+            <div class="drive-menu">
+              <button type="button" class="drive-menu-trigger" data-drive-menu-toggle aria-haspopup="menu" aria-expanded="false" aria-label="Thao tác đề {{ row.exam.title }}" title="Thao tác">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/>
+                </svg>
+              </button>
+              <div class="drive-menu-popover" role="menu" hidden>
+                {% if row.latest %}
+                  {% if row.latest.version.status == 'PUBLISHED' %}
+                  <button type="button" class="drive-menu-item is-primary" role="menuitem" data-modal-open="modal-quick-assign" data-version-id="{{ row.latest.version.id }}" data-exam-title="{{ row.exam.title }}" data-has-game="{% if row.latest.has_game_questions %}true{% else %}false{% endif %}" data-question-count="{{ row.latest.question_count }}">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 11 13"/><path d="m22 2-7 20-4-9-9-4Z"/></svg>
+                    <span>Giao bài tập</span>
+                  </button>
+                  {% else %}
+                  <button type="button" class="drive-menu-item" role="menuitem" disabled>
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 11 13"/><path d="m22 2-7 20-4-9-9-4Z"/></svg>
+                    <span>Phát hành trước khi giao</span>
+                  </button>
+                  {% endif %}
+                  <a class="drive-menu-item" role="menuitem" href="{% url 'owner_version_preview' row.exam.id row.latest.version.id %}?next={% url 'owner_exams' %}">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+                    <span>Làm thử đề</span>
+                  </a>
+                  <a class="drive-menu-item" role="menuitem" href="{% url 'owner_version_editor' row.exam.id row.latest.version.id %}">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/></svg>
+                    <span>Soạn câu hỏi</span>
+                  </a>
+                  <a class="drive-menu-item" role="menuitem" href="{% url 'owner_exam_download' row.exam.id %}">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                    <span>Tải đề (.xlsx)</span>
+                  </a>
+                  {% if row.latest.version.status == 'PUBLISHED' %}
+                  <form method="post">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="clone_version">
+                    <input type="hidden" name="version_id" value="{{ row.latest.version.id }}">
+                    <button type="submit" class="drive-menu-item" role="menuitem">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                      <span>Tạo bản mới (v{{ row.latest.version.number|add:1 }})</span>
+                    </button>
+                  </form>
+                  {% endif %}
+                {% endif %}
+                <button type="button" class="drive-menu-item" role="menuitem" data-drive-move data-item-type="exam" data-item-id="{{ row.exam.id }}" data-item-name="{{ row.exam.title }}" data-current-parent="{{ row.exam.folder_id|default:'' }}">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><path d="M12 11v6"/><path d="m9 14 3 3 3-3"/></svg>
+                  <span>Chuyển vào thư mục</span>
+                </button>
+              </div>
+            </div>
           </div>
 
           <div class="drive-exam-body">
@@ -253,42 +314,6 @@
               {% endfor %}
             </div>
             {% endif %}
-          </div>
-
-          <div class="drive-exam-foot">
-            {% if row.latest %}
-              {% if row.latest.version.status == 'PUBLISHED' %}
-              <button type="button" class="drive-icon-btn is-primary" data-modal-open="modal-quick-assign" data-version-id="{{ row.latest.version.id }}" data-exam-title="{{ row.exam.title }}" data-has-game="{% if row.latest.has_game_questions %}true{% else %}false{% endif %}" data-question-count="{{ row.latest.question_count }}" title="Giao bài tập" aria-label="Giao bài tập">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 11 13"/><path d="m22 2-7 20-4-9-9-4Z"/></svg>
-              </button>
-              {% else %}
-              <button type="button" class="drive-icon-btn" disabled title="Phát hành đề trước khi giao" aria-label="Phát hành đề trước khi giao">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 11 13"/><path d="m22 2-7 20-4-9-9-4Z"/></svg>
-              </button>
-              {% endif %}
-              <a class="drive-icon-btn" href="{% url 'owner_version_preview' row.exam.id row.latest.version.id %}?next={% url 'owner_exams' %}" title="Làm thử đề" aria-label="Làm thử đề">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"/></svg>
-              </a>
-              <a class="drive-icon-btn" href="{% url 'owner_version_editor' row.exam.id row.latest.version.id %}" title="Soạn câu hỏi" aria-label="Soạn câu hỏi">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/></svg>
-              </a>
-              <a class="drive-icon-btn" href="{% url 'owner_exam_download' row.exam.id %}" title="Tải đề (.xlsx)" aria-label="Tải đề Excel">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-              </a>
-              {% if row.latest.version.status == 'PUBLISHED' %}
-              <form method="post" class="inline-form">
-                {% csrf_token %}
-                <input type="hidden" name="action" value="clone_version">
-                <input type="hidden" name="version_id" value="{{ row.latest.version.id }}">
-                <button type="submit" class="drive-icon-btn" title="Tạo bản mới (v{{ row.latest.version.number|add:1 }})" aria-label="Tạo bản mới">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-                </button>
-              </form>
-              {% endif %}
-            {% endif %}
-            <button type="button" class="drive-icon-btn" data-drive-move data-item-type="exam" data-item-id="{{ row.exam.id }}" data-item-name="{{ row.exam.title }}" data-current-parent="{{ row.exam.folder_id|default:'' }}" title="Chuyển vào thư mục" aria-label="Chuyển vào thư mục">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><path d="M12 11v6"/><path d="m9 14 3 3 3-3"/></svg>
-            </button>
           </div>
         </article>
         {% endfor %}
@@ -325,7 +350,7 @@
               data-drop-folder-id="{{ row.folder.id }}"
               data-drop-folder-name="{{ row.folder.name }}">
             <td>
-              <a class="drive-list-name" href="?folder={{ row.folder.id }}&amp;view={{ view_mode }}&amp;sort={{ sort }}{% if status_filter %}&amp;status={{ status_filter }}{% endif %}">
+              <a class="drive-list-name" data-ajax-link href="?folder={{ row.folder.id }}&amp;view={{ view_mode }}&amp;sort={{ sort }}{% if status_filter %}&amp;status={{ status_filter }}{% endif %}">
                 <svg class="drive-folder-icon-sm" width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M10 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8l-2-2z"/></svg>
                 <strong>{{ row.folder.name }}</strong>
               </a>
@@ -336,27 +361,38 @@
             <td data-folder-count-text data-exam-count="{{ row.exam_count }}" data-subfolder-count="{{ row.subfolder_count }}">{{ row.exam_count }} đề{% if row.subfolder_count %} · {{ row.subfolder_count }} thư mục{% endif %}</td>
             <td>{{ row.folder.updated_at|date:"d/m/Y" }}</td>
             <td style="white-space:nowrap">
-              <div class="inline-form">
-                <a class="drive-icon-btn" href="{% url 'owner_exam_folder_download' row.folder.id %}" title="Tải thư mục (.zip)" aria-label="Tải thư mục">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-                </a>
-                <button type="button" class="drive-icon-btn" data-folder-rename data-folder-id="{{ row.folder.id }}" data-folder-name="{{ row.folder.name }}" title="Đổi tên" aria-label="Đổi tên">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/></svg>
+              <div class="drive-menu">
+                <button type="button" class="drive-menu-trigger" data-drive-menu-toggle aria-haspopup="menu" aria-expanded="false" aria-label="Thao tác thư mục {{ row.folder.name }}" title="Thao tác">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/>
+                  </svg>
                 </button>
-                <button type="button" class="drive-icon-btn" data-drive-move data-item-type="folder" data-item-id="{{ row.folder.id }}" data-item-name="{{ row.folder.name }}" data-current-parent="{{ row.folder.parent_id|default:'' }}" title="Chuyển thư mục" aria-label="Chuyển thư mục">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
-                </button>
-                <form method="post" class="inline-form" onsubmit="return confirm('Xóa thư mục &quot;{{ row.folder.name|escapejs }}&quot;? Các đề bên trong sẽ được chuyển ra thư mục cha.');">
-                  {% csrf_token %}
-                  <input type="hidden" name="action" value="delete_folder">
-                  <input type="hidden" name="folder_id" value="{{ row.folder.id }}">
-                  <input type="hidden" name="current_folder_id" value="{{ current_folder.id|default:'' }}">
-                  <input type="hidden" name="view" value="{{ view_mode }}">
-                  <input type="hidden" name="sort" value="{{ sort }}">
-                  <button type="submit" class="drive-icon-btn is-danger" title="Xóa thư mục" aria-label="Xóa thư mục">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+                <div class="drive-menu-popover" role="menu" hidden>
+                  <a class="drive-menu-item" role="menuitem" href="{% url 'owner_exam_folder_download' row.folder.id %}">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                    <span>Tải thư mục (.zip)</span>
+                  </a>
+                  <button type="button" class="drive-menu-item" role="menuitem" data-folder-rename data-folder-id="{{ row.folder.id }}" data-folder-name="{{ row.folder.name }}">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/></svg>
+                    <span>Đổi tên</span>
                   </button>
-                </form>
+                  <button type="button" class="drive-menu-item" role="menuitem" data-drive-move data-item-type="folder" data-item-id="{{ row.folder.id }}" data-item-name="{{ row.folder.name }}" data-current-parent="{{ row.folder.parent_id|default:'' }}">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
+                    <span>Chuyển thư mục</span>
+                  </button>
+                  <form method="post" onsubmit="return confirm('Xóa thư mục &quot;{{ row.folder.name|escapejs }}&quot;? Các đề bên trong sẽ được chuyển ra thư mục cha.');">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="delete_folder">
+                    <input type="hidden" name="folder_id" value="{{ row.folder.id }}">
+                    <input type="hidden" name="current_folder_id" value="{{ current_folder.id|default:'' }}">
+                    <input type="hidden" name="view" value="{{ view_mode }}">
+                    <input type="hidden" name="sort" value="{{ sort }}">
+                    <button type="submit" class="drive-menu-item is-danger" role="menuitem">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+                      <span>Xóa thư mục</span>
+                    </button>
+                  </form>
+                </div>
               </div>
             </td>
           </tr>
@@ -386,40 +422,54 @@
             <td>{% if row.latest %}{{ row.latest.question_count }} câu{% else %}0 câu{% endif %}</td>
             <td>{{ row.exam.updated_at|date:"d/m/Y" }}</td>
             <td style="white-space:nowrap">
-              <div class="inline-form">
-                {% if row.latest %}
-                  {% if row.latest.version.status == 'PUBLISHED' %}
-                  <button type="button" class="drive-icon-btn is-primary" data-modal-open="modal-quick-assign" data-version-id="{{ row.latest.version.id }}" data-exam-title="{{ row.exam.title }}" data-has-game="{% if row.latest.has_game_questions %}true{% else %}false{% endif %}" data-question-count="{{ row.latest.question_count }}" title="Giao bài tập" aria-label="Giao bài tập">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 11 13"/><path d="m22 2-7 20-4-9-9-4Z"/></svg>
-                  </button>
-                  {% else %}
-                  <button type="button" class="drive-icon-btn" disabled title="Phát hành đề trước khi giao" aria-label="Phát hành đề trước khi giao">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 11 13"/><path d="m22 2-7 20-4-9-9-4Z"/></svg>
-                  </button>
-                  {% endif %}
-                  <a class="drive-icon-btn" href="{% url 'owner_version_preview' row.exam.id row.latest.version.id %}?next={% url 'owner_exams' %}" title="Làm thử đề" aria-label="Làm thử đề">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"/></svg>
-                  </a>
-                  <a class="drive-icon-btn" href="{% url 'owner_version_editor' row.exam.id row.latest.version.id %}" title="Soạn câu hỏi" aria-label="Soạn câu hỏi">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/></svg>
-                  </a>
-                  <a class="drive-icon-btn" href="{% url 'owner_exam_download' row.exam.id %}" title="Tải đề (.xlsx)" aria-label="Tải đề">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-                  </a>
-                  {% if row.latest.version.status == 'PUBLISHED' %}
-                  <form method="post" class="inline-form">
-                    {% csrf_token %}
-                    <input type="hidden" name="action" value="clone_version">
-                    <input type="hidden" name="version_id" value="{{ row.latest.version.id }}">
-                    <button type="submit" class="drive-icon-btn" title="Tạo bản mới (v{{ row.latest.version.number|add:1 }})" aria-label="Tạo bản mới">
-                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-                    </button>
-                  </form>
-                  {% endif %}
-                {% endif %}
-                <button type="button" class="drive-icon-btn" data-drive-move data-item-type="exam" data-item-id="{{ row.exam.id }}" data-item-name="{{ row.exam.title }}" data-current-parent="{{ row.exam.folder_id|default:'' }}" title="Chuyển vào thư mục" aria-label="Chuyển vào thư mục">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><path d="M12 11v6"/><path d="m9 14 3 3 3-3"/></svg>
+              <div class="drive-menu">
+                <button type="button" class="drive-menu-trigger" data-drive-menu-toggle aria-haspopup="menu" aria-expanded="false" aria-label="Thao tác đề {{ row.exam.title }}" title="Thao tác">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/>
+                  </svg>
                 </button>
+                <div class="drive-menu-popover" role="menu" hidden>
+                  {% if row.latest %}
+                    {% if row.latest.version.status == 'PUBLISHED' %}
+                    <button type="button" class="drive-menu-item is-primary" role="menuitem" data-modal-open="modal-quick-assign" data-version-id="{{ row.latest.version.id }}" data-exam-title="{{ row.exam.title }}" data-has-game="{% if row.latest.has_game_questions %}true{% else %}false{% endif %}" data-question-count="{{ row.latest.question_count }}">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 11 13"/><path d="m22 2-7 20-4-9-9-4Z"/></svg>
+                      <span>Giao bài tập</span>
+                    </button>
+                    {% else %}
+                    <button type="button" class="drive-menu-item" role="menuitem" disabled>
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 11 13"/><path d="m22 2-7 20-4-9-9-4Z"/></svg>
+                      <span>Phát hành trước khi giao</span>
+                    </button>
+                    {% endif %}
+                    <a class="drive-menu-item" role="menuitem" href="{% url 'owner_version_preview' row.exam.id row.latest.version.id %}?next={% url 'owner_exams' %}">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+                      <span>Làm thử đề</span>
+                    </a>
+                    <a class="drive-menu-item" role="menuitem" href="{% url 'owner_version_editor' row.exam.id row.latest.version.id %}">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/></svg>
+                      <span>Soạn câu hỏi</span>
+                    </a>
+                    <a class="drive-menu-item" role="menuitem" href="{% url 'owner_exam_download' row.exam.id %}">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                      <span>Tải đề (.xlsx)</span>
+                    </a>
+                    {% if row.latest.version.status == 'PUBLISHED' %}
+                    <form method="post">
+                      {% csrf_token %}
+                      <input type="hidden" name="action" value="clone_version">
+                      <input type="hidden" name="version_id" value="{{ row.latest.version.id }}">
+                      <button type="submit" class="drive-menu-item" role="menuitem">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                        <span>Tạo bản mới (v{{ row.latest.version.number|add:1 }})</span>
+                      </button>
+                    </form>
+                    {% endif %}
+                  {% endif %}
+                  <button type="button" class="drive-menu-item" role="menuitem" data-drive-move data-item-type="exam" data-item-id="{{ row.exam.id }}" data-item-name="{{ row.exam.title }}" data-current-parent="{{ row.exam.folder_id|default:'' }}">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><path d="M12 11v6"/><path d="m9 14 3 3 3-3"/></svg>
+                    <span>Chuyển vào thư mục</span>
+                  </button>
+                </div>
               </div>
             </td>
           </tr>

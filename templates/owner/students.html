@@ -67,11 +67,11 @@
 
 {% if tab == 'students' %}
 <div class="card-stack">
-  <form method="get" class="panel toolbar">
+  <form method="get" class="panel toolbar" data-ajax-search="#students-results">
     <input type="hidden" name="tab" value="students">
     <div>
       <label for="search-q">Tìm theo tên hoặc mã HS</label>
-      <input id="search-q" type="search" name="q" value="{{ q }}" placeholder="Ví dụ: DEMO001 hoặc Minh">
+      <input id="search-q" type="search" name="q" value="{{ q }}" placeholder="Ví dụ: DEMO001 hoặc Minh" autocomplete="off">
     </div>
     <div>
       <label for="filter-status">Trạng thái</label>
@@ -98,7 +98,7 @@
     </button>
   </form>
 
-  <section class="panel">
+  <section class="panel" id="students-results">
     <h2>Danh sách học sinh ({{ student_page.paginator.count }})</h2>
     <div class="table-wrap">
       <table class="data-table">
