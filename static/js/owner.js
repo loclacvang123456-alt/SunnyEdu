@@ -1157,6 +1157,175 @@ initReportFilters();
 initRankingScope();
 initKeywordPatternAnalyzer();
 initQuestionLogModal();
+initExamDrive();
+
+function initExamDrive() {
+  const drive = document.querySelector("[data-exam-drive]");
+  if (!drive) return;
+
+  const moveUrl = drive.dataset.moveUrl;
+  const currentFolderId = drive.dataset.currentFolderId || "";
+
+  // Auto-submit toolbar selects
+  document.querySelectorAll("[data-drive-autosubmit]").forEach((sel) => {
+    sel.addEventListener("change", () => {
+      sel.closest("form")?.submit();
+    });
+  });
+
+  // Remember preferred view mode
+  document.querySelectorAll("[data-drive-view-link]").forEach((link) => {
+    link.addEventListener("click", () => {
+      try {
+        localStorage.setItem("eduweb_exams_view", link.dataset.driveViewLink || "grid");
+      } catch {}
+    });
+  });
+
+  // Rename folder modal
+  document.querySelectorAll("[data-folder-rename]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const modal = document.getElementById("modal-rename-folder");
+      const idInput = document.getElementById("rename-folder-id");
+      const nameInput = document.getElementById("rename-folder-name");
+      if (!modal || !idInput || !nameInput) return;
+      idInput.value = btn.dataset.folderId || "";
+      nameInput.value = btn.dataset.folderName || "";
+      modal.hidden = false;
+      nameInput.focus();
+      nameInput.select();
+    });
+  });
+
+  // Move item modal
+  document.querySelectorAll("[data-drive-move]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const modal = document.getElementById("modal-move-item");
+      const typeInput = document.getElementById("move-item-type");
+      const idInput = document.getElementById("move-item-id");
+      const labelEl = document.getElementById("move-item-label");
+      const targetSelect = document.getElementById("move-target-folder");
+      if (!modal || !typeInput || !idInput || !targetSelect) return;
+      typeInput.value = btn.dataset.itemType || "exam";
+      idInput.value = btn.dataset.itemId || "";
+      if (labelEl) labelEl.textContent = btn.dataset.itemName || "";
+      targetSelect.value = btn.dataset.currentParent || "";
+      modal.hidden = false;
+      targetSelect.focus();
+    });
+  });
+
+  function showToast(msg, isError = false) {
+    let toast = document.getElementById("drive-toast");
+    if (!toast) {
+      toast = document.createElement("div");
+      toast.id = "drive-toast";
+      toast.className = "drive-toast";
+      toast.setAttribute("role", "status");
+      document.body.append(toast);
+    }
+    toast.textContent = msg;
+    toast.classList.toggle("is-error", isError);
+    toast.style.opacity = "1";
+    clearTimeout(toast._timer);
+    toast._timer = setTimeout(() => {
+      toast.style.opacity = "0";
+    }, 3200);
+  }
+
+  let dragPayload = null;
+  let draggedEl = null;
+
+  drive.querySelectorAll("[data-drag-type]").forEach((item) => {
+    item.addEventListener("dragstart", (e) => {
+      dragPayload = {
+        item_type: item.dataset.dragType,
+        item_id: item.dataset.dragId,
+        item_name: item.dataset.dragName || "",
+      };
+      draggedEl = item;
+      item.classList.add("is-dragging");
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = "move";
+        e.dataTransfer.setData("text/plain", JSON.stringify(dragPayload));
+      }
+    });
+
+    item.addEventListener("dragend", () => {
+      item.classList.remove("is-dragging");
+      drive.querySelectorAll(".is-drop-target").forEach((el) => el.classList.remove("is-drop-target"));
+      dragPayload = null;
+      draggedEl = null;
+    });
+  });
+
+  drive.querySelectorAll("[data-drop-folder-id]").forEach((target) => {
+    target.addEventListener("dragover", (e) => {
+      if (!dragPayload) return;
+      const targetId = target.dataset.dropFolderId || "";
+      if (dragPayload.item_type === "folder" && dragPayload.item_id === targetId) return;
+      if (targetId === currentFolderId && !new URLSearchParams(window.location.search).get("q")) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+      target.classList.add("is-drop-target");
+    });
+
+    target.addEventListener("dragleave", (e) => {
+      if (!target.contains(e.relatedTarget)) {
+        target.classList.remove("is-drop-target");
+      }
+    });
+
+    target.addEventListener("drop", async (e) => {
+      e.preventDefault();
+      target.classList.remove("is-drop-target");
+      if (!dragPayload || !moveUrl) return;
+      const targetId = target.dataset.dropFolderId || "";
+      if (dragPayload.item_type === "folder" && dragPayload.item_id === targetId) return;
+      if (targetId === currentFolderId && !new URLSearchParams(window.location.search).get("q")) return;
+
+      const payload = {
+        item_type: dragPayload.item_type,
+        item_id: dragPayload.item_id,
+        target_folder_id: targetId || null,
+      };
+      const movingEl = draggedEl;
+
+      try {
+        const res = await fetch(moveUrl, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-CSRFToken": csrfToken(),
+            "X-Requested-With": "XMLHttpRequest",
+          },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          showToast(data.error || "Không thể chuyển mục này.", true);
+          return;
+        }
+        if (movingEl && targetId !== currentFolderId) {
+          movingEl.remove();
+        }
+        const countEl = target.querySelector("[data-folder-count-text]");
+        if (countEl) {
+          let exCount = parseInt(countEl.dataset.examCount || "0", 10);
+          let subCount = parseInt(countEl.dataset.subfolderCount || "0", 10);
+          if (payload.item_type === "exam") exCount += 1;
+          else subCount += 1;
+          countEl.dataset.examCount = String(exCount);
+          countEl.dataset.subfolderCount = String(subCount);
+          countEl.textContent = `${exCount} đề${subCount ? ` · ${subCount} thư mục` : ""}`;
+        }
+        showToast(data.message || "Đã chuyển thành công.");
+      } catch {
+        showToast("Lỗi kết nối khi chuyển mục.", true);
+      }
+    });
+  });
+}
 
 const recipientSearch = document.getElementById("recipient-search");
 recipientSearch?.addEventListener("input", () => {

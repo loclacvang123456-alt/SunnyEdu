@@ -14,9 +14,23 @@ class Entity(models.Model):
         abstract = True
 
 
+class ExamFolder(Entity):
+    name = models.CharField(max_length=150)
+    parent = models.ForeignKey("self", on_delete=models.CASCADE, null=True, blank=True, related_name="children")
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="exam_folders")
+    archived_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["name", "id"]
+
+    def __str__(self):
+        return self.name
+
+
 class Exam(Entity):
     title = models.CharField(max_length=200)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    folder = models.ForeignKey(ExamFolder, on_delete=models.SET_NULL, null=True, blank=True, related_name="exams")
     archived_at = models.DateTimeField(null=True, blank=True)
 
     def __str__(self):

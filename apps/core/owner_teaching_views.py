@@ -2,16 +2,19 @@
 import json
 from datetime import timedelta
 
+from urllib.parse import quote, urlencode
 from django.contrib import messages
 from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import F, Q, Count, Sum, Max, Exists, OuterRef, Prefetch
-from django.http import JsonResponse
+from django.db.models import F, Q, Count, Sum, Max, Exists, OuterRef, Prefetch, Subquery, IntegerField
+from django.db.models.functions import Coalesce, Lower
+from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.cache import never_cache
+from django.views.decorators.http import require_GET, require_POST
 
 from apps.accounts.models import User
 from apps.accounts.permissions import owner_ui_required
@@ -31,7 +34,19 @@ from apps.assignments.owner_services import (
 )
 from apps.classes.models import EnglishClass, EnglishMembership, SchoolMembership
 from apps.content.editor_services import archive_exam, clone_version, create_draft_version, merge_questions_into_new_exam, update_exam_title
-from apps.content.models import Asset, Course, CourseExercise, Exam, ExamVersion, Question, Tag
+from apps.content.folder_services import (
+    create_folder,
+    delete_folder,
+    export_exam_version_xlsx_bytes,
+    export_folder_zip_bytes,
+    get_folder_breadcrumbs,
+    get_folder_path_map,
+    move_exam,
+    move_folder,
+    rename_folder,
+    sanitize_filename,
+)
+from apps.content.models import Asset, Course, CourseExercise, Exam, ExamFolder, ExamVersion, Question, Tag
 from apps.content.services import LEVELS, RUBRICS, publish_version
 from apps.reporting.models import RankingAssignment, RankingPeriod
 
@@ -270,11 +285,40 @@ def _version_publish_issues(version):
     return issues
 
 
+def _exams_redirect_url(folder_id=None, view_mode=None, sort=None, q=None, status_filter=None):
+    params = {}
+    if folder_id:
+        params["folder"] = str(folder_id)
+    if view_mode and view_mode != "grid":
+        params["view"] = view_mode
+    if sort and sort != "updated_desc":
+        params["sort"] = sort
+    if q:
+        params["q"] = q
+    if status_filter:
+        params["status"] = status_filter
+    base = reverse("owner_exams")
+    return f"{base}?{urlencode(params)}" if params else base
+
+
+def _attachment_headers(filename):
+    ascii_fallback = "".join(ch if 32 <= ord(ch) < 127 and ch not in '"\\' else "_" for ch in filename) or "download"
+    return f'attachment; filename="{ascii_fallback}"; filename*=UTF-8\'\'{quote(filename)}'
+
+
 @never_cache
 @owner_ui_required
 def exams(request):
+    valid_sorts = {"updated_desc", "created_desc", "created_asc", "name_asc", "name_desc", "questions_desc"}
+    valid_statuses = {"", "PUBLISHED", "DRAFT"}
+
     if request.method == "POST":
         action = request.POST.get("action")
+        current_folder_param = (request.POST.get("current_folder_id") or request.GET.get("folder") or "").strip() or None
+        view_param = request.POST.get("view") or request.GET.get("view") or "grid"
+        sort_param = request.POST.get("sort") or request.GET.get("sort") or "updated_desc"
+        q_param = (request.POST.get("q") or request.GET.get("q") or "").strip()
+        status_param = request.POST.get("status") or request.GET.get("status") or ""
         try:
             if action == "quick_assign":
                 return _quick_assign(request)
@@ -282,10 +326,49 @@ def exams(request):
                 title = (request.POST.get("title") or "").strip()
                 if not 1 <= len(title) <= 200:
                     raise ValidationError("Tên đề phải từ 1..200 ký tự.")
-                exam = Exam.objects.create(title=title, created_by=request.user)
+                folder_id = (request.POST.get("folder_id") or "").strip() or None
+                target_folder = None
+                if folder_id:
+                    target_folder = ExamFolder.objects.filter(
+                        pk=folder_id, created_by=request.user, archived_at__isnull=True
+                    ).first()
+                exam = Exam.objects.create(title=title, created_by=request.user, folder=target_folder)
                 version = ExamVersion.objects.create(exam=exam, number=1)
                 messages.success(request, f"Đã tạo đề {exam.title}.")
                 return redirect("owner_version_editor", exam_id=exam.id, version_id=version.id)
+            if action == "create_folder":
+                folder = create_folder(
+                    request.user,
+                    request.POST.get("name"),
+                    parent_id=(request.POST.get("parent_id") or "").strip() or None,
+                )
+                messages.success(request, f"Đã tạo thư mục {folder.name}.")
+                return redirect(_exams_redirect_url(current_folder_param, view_param, sort_param, q_param, status_param))
+            if action == "rename_folder":
+                folder = rename_folder(request.user, request.POST.get("folder_id"), request.POST.get("name"))
+                messages.success(request, f"Đã đổi tên thư mục thành {folder.name}.")
+                return redirect(_exams_redirect_url(current_folder_param, view_param, sort_param, q_param, status_param))
+            if action == "delete_folder":
+                deleted_id = (request.POST.get("folder_id") or "").strip()
+                parent_id = delete_folder(request.user, deleted_id)
+                messages.success(request, "Đã xóa thư mục. Các đề bên trong đã được chuyển ra thư mục cha.")
+                next_folder = str(parent_id) if (current_folder_param and current_folder_param == deleted_id and parent_id) else (
+                    None if current_folder_param == deleted_id else current_folder_param
+                )
+                return redirect(_exams_redirect_url(next_folder, view_param, sort_param, q_param, status_param))
+            if action == "move_item":
+                item_type = request.POST.get("item_type")
+                item_id = request.POST.get("item_id")
+                target_folder_id = (request.POST.get("target_folder_id") or "").strip() or None
+                if item_type == "folder":
+                    moved, dest = move_folder(request.user, item_id, target_folder_id)
+                    dest_label = dest.name if dest else "Thư mục gốc"
+                    messages.success(request, f"Đã chuyển thư mục {moved.name} vào {dest_label}.")
+                else:
+                    moved, dest = move_exam(request.user, item_id, target_folder_id)
+                    dest_label = dest.name if dest else "Thư mục gốc"
+                    messages.success(request, f"Đã chuyển đề {moved.title} vào {dest_label}.")
+                return redirect(_exams_redirect_url(current_folder_param, view_param, sort_param, q_param, status_param))
             if action == "clone_version":
                 v = clone_version(request.user, request.POST.get("version_id"))
                 messages.success(request, f"Đã tạo bản sửa nháp v{v.number}.")
@@ -296,18 +379,92 @@ def exams(request):
             if action == "archive_exam":
                 archive_exam(request.user, request.POST.get("exam_id"))
                 messages.success(request, "Đã lưu trữ đề.")
-                return redirect("owner_exams")
+                return redirect(_exams_redirect_url(current_folder_param, view_param, sort_param, q_param, status_param))
         except ValidationError as exc:
             if request.POST.get("action") == "quick_assign" and request.headers.get("X-Requested-With") == "XMLHttpRequest":
                 return JsonResponse({"ok": False, "error": "; ".join(exc.messages)}, status=400)
             messages.error(request, "; ".join(exc.messages))
 
     q = request.GET.get("q", "").strip()
-    exam_qs = Exam.objects.filter(created_by=request.user, archived_at__isnull=True).order_by("-created_at")
-    if q:
-        exam_qs = exam_qs.filter(title__icontains=q)
+    sort = request.GET.get("sort", "updated_desc")
+    if sort not in valid_sorts:
+        sort = "updated_desc"
+    status_filter = request.GET.get("status", "")
+    if status_filter not in valid_statuses:
+        status_filter = ""
+    view_mode = "list" if request.GET.get("view") == "list" else "grid"
 
-    paginator = Paginator(exam_qs, 20)
+    current_folder = None
+    raw_folder = (request.GET.get("folder") or "").strip()
+    if raw_folder:
+        try:
+            current_folder = ExamFolder.objects.get(
+                pk=raw_folder, created_by=request.user, archived_at__isnull=True
+            )
+        except (ExamFolder.DoesNotExist, ValueError):
+            return redirect(_exams_redirect_url(None, view_mode, sort, q, status_filter))
+
+    breadcrumbs = get_folder_breadcrumbs(current_folder)
+    path_map, all_folders = get_folder_path_map(request.user)
+
+    folder_qs = ExamFolder.objects.filter(created_by=request.user, archived_at__isnull=True).annotate(
+        exam_count=Count("exams", filter=Q(exams__archived_at__isnull=True), distinct=True),
+        subfolder_count=Count("children", filter=Q(children__archived_at__isnull=True), distinct=True),
+    )
+
+    latest_ver_qs = ExamVersion.objects.filter(exam_id=OuterRef("pk")).order_by("-number")
+    latest_qcount_qs = (
+        ExamVersion.objects.filter(exam_id=OuterRef("pk"))
+        .annotate(qc=Count("questions"))
+        .order_by("-number")
+        .values("qc")[:1]
+    )
+    exam_qs = Exam.objects.filter(created_by=request.user, archived_at__isnull=True).annotate(
+        latest_status=Subquery(latest_ver_qs.values("status")[:1]),
+        latest_question_count=Coalesce(Subquery(latest_qcount_qs, output_field=IntegerField()), 0),
+    )
+
+    if q:
+        folder_qs = folder_qs.filter(name__icontains=q)
+        exam_qs = exam_qs.filter(title__icontains=q)
+    else:
+        folder_qs = folder_qs.filter(parent=current_folder)
+        exam_qs = exam_qs.filter(folder=current_folder)
+
+    if status_filter:
+        exam_qs = exam_qs.filter(latest_status=status_filter)
+
+    if sort == "created_desc":
+        folder_qs = folder_qs.order_by("-created_at", "name")
+        exam_qs = exam_qs.order_by("-created_at", "title")
+    elif sort == "created_asc":
+        folder_qs = folder_qs.order_by("created_at", "name")
+        exam_qs = exam_qs.order_by("created_at", "title")
+    elif sort == "name_asc":
+        folder_qs = folder_qs.order_by(Lower("name"), "id")
+        exam_qs = exam_qs.order_by(Lower("title"), "id")
+    elif sort == "name_desc":
+        folder_qs = folder_qs.order_by(Lower("name").desc(), "id")
+        exam_qs = exam_qs.order_by(Lower("title").desc(), "id")
+    elif sort == "questions_desc":
+        folder_qs = folder_qs.order_by("-exam_count", Lower("name"))
+        exam_qs = exam_qs.order_by("-latest_question_count", "-updated_at")
+    else:
+        folder_qs = folder_qs.order_by("-updated_at", Lower("name"))
+        exam_qs = exam_qs.order_by("-updated_at", Lower("title"))
+
+    folder_rows = []
+    for f in folder_qs:
+        parent_path = path_map.get(f.parent_id, "Kho đề bài") if f.parent_id else "Kho đề bài"
+        folder_rows.append({
+            "folder": f,
+            "exam_count": f.exam_count,
+            "subfolder_count": f.subfolder_count,
+            "total_items": f.exam_count + f.subfolder_count,
+            "path_label": parent_path,
+        })
+
+    paginator = Paginator(exam_qs, 24)
     page_number = request.GET.get("page", 1)
     exam_page = paginator.get_page(page_number)
 
@@ -334,19 +491,99 @@ def exams(request):
                 "question_count": v.question_count,
                 "has_game_questions": v.has_game_questions,
             })
-        rows.append({"exam": exam, "versions": versions})
+        exam_path = path_map.get(exam.folder_id, "Kho đề bài") if exam.folder_id else "Kho đề bài"
+        rows.append({
+            "exam": exam,
+            "latest": versions[0] if versions else None,
+            "versions": versions,
+            "path_label": exam_path,
+        })
+
     return render(
         request,
         "owner/exams.html",
         owner_context(
             "exams",
             q=q,
+            sort=sort,
+            status_filter=status_filter,
+            view_mode=view_mode,
+            current_folder=current_folder,
+            breadcrumbs=breadcrumbs,
+            folder_rows=folder_rows,
             exam_rows=rows,
+            all_folders=all_folders,
             exam_page=exam_page,
             paginator=paginator,
             **_quick_assign_context(request.user),
         ),
     )
+
+
+@never_cache
+@owner_ui_required
+@require_POST
+def exam_drive_move(request):
+    try:
+        payload = json.loads(request.body.decode("utf-8") or "{}")
+    except (ValueError, UnicodeDecodeError):
+        return JsonResponse({"ok": False, "error": "Dữ liệu yêu cầu không hợp lệ."}, status=400)
+
+    item_type = payload.get("item_type")
+    item_id = payload.get("item_id")
+    target_folder_id = payload.get("target_folder_id") or None
+
+    try:
+        if item_type == "exam":
+            exam, dest = move_exam(request.user, item_id, target_folder_id)
+            dest_label = dest.name if dest else "Kho đề bài"
+            msg = f"Đã chuyển đề \"{exam.title}\" vào {dest_label}."
+        elif item_type == "folder":
+            folder, dest = move_folder(request.user, item_id, target_folder_id)
+            dest_label = dest.name if dest else "Kho đề bài"
+            msg = f"Đã chuyển thư mục \"{folder.name}\" vào {dest_label}."
+        else:
+            return JsonResponse({"ok": False, "error": "Loại mục cần chuyển không hợp lệ."}, status=400)
+    except ValidationError as exc:
+        return JsonResponse({"ok": False, "error": "; ".join(exc.messages)}, status=400)
+
+    return JsonResponse({
+        "ok": True,
+        "message": msg,
+        "target_folder_id": str(dest.id) if dest else "",
+    })
+
+
+@never_cache
+@owner_ui_required
+@require_GET
+def exam_folder_download(request, folder_id):
+    try:
+        zip_bytes, filename = export_folder_zip_bytes(request.user, folder_id)
+    except ExamFolder.DoesNotExist as exc:
+        raise Http404("Thư mục không tồn tại.") from exc
+    response = HttpResponse(zip_bytes, content_type="application/zip")
+    response["Content-Disposition"] = _attachment_headers(filename)
+    return response
+
+
+@never_cache
+@owner_ui_required
+@require_GET
+def exam_download(request, exam_id):
+    exam = get_object_or_404(Exam.objects.prefetch_related("versions"), pk=exam_id, created_by=request.user, archived_at__isnull=True)
+    versions = list(exam.versions.all())
+    non_archived = [v for v in versions if v.status != ExamVersion.Status.ARCHIVED]
+    pool = non_archived or versions
+    version = max(pool, key=lambda v: v.number) if pool else None
+    xlsx_bytes = export_exam_version_xlsx_bytes(version)
+    filename = f"{sanitize_filename(exam.title, 'de-thi')}.xlsx"
+    response = HttpResponse(
+        xlsx_bytes,
+        content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
+    response["Content-Disposition"] = _attachment_headers(filename)
+    return response
 
 
 @never_cache
