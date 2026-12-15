@@ -8,16 +8,16 @@
     <h1>Nhập đề CSV / XLSX</h1>
     <p>CSV UTF-8 hoặc XLSX có sheet <code>questions</code> · Tối đa 2 MiB, 100 câu · Không dùng công thức.</p>
   </div>
-  <div style="display:flex;gap:8px;flex-wrap:wrap">
-    <a class="button primary st-action-btn" href="{% static 'templates/de-mau-full-dang-bai.csv' %}" download title="Tải CSV full dạng bài" aria-label="Tải CSV full dạng bài">
+  <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+    <a class="button primary" href="{% static 'templates/de-mau-full-dang-bai.csv' %}" download title="Tải CSV full dạng bài" style="gap:8px;min-height:40px;padding:8px 14px;">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
       <span>CSV Full</span>
     </a>
-    <a class="button primary st-action-btn" href="{% static 'templates/de-mau-full-dang-bai.xlsx' %}" download title="Tải Excel (.xlsx) có sẵn dropdown chọn nhanh" aria-label="Tải Excel (.xlsx) có sẵn dropdown chọn nhanh">
+    <a class="button primary" href="{% static 'templates/de-mau-full-dang-bai.xlsx' %}" download title="Tải Excel (.xlsx) có sẵn dropdown chọn nhanh" style="gap:8px;min-height:40px;padding:8px 14px;">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
       <span>Tải mẫu Excel (có dropdown)</span>
     </a>
-    <a class="button secondary st-action-btn" href="{% static 'templates/mau-nhap-de.csv' %}" download title="Tải mẫu CSV cơ bản (văn bản thuần không hỗ trợ dropdown)" aria-label="Tải mẫu CSV cơ bản">
+    <a class="button secondary" href="{% static 'templates/mau-nhap-de.csv' %}" download title="Tải mẫu CSV cơ bản (văn bản thuần không hỗ trợ dropdown)" style="gap:8px;min-height:40px;padding:8px 14px;">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
       <span>Tải mẫu CSV</span>
     </a>
