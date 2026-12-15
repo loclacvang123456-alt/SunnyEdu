@@ -13,7 +13,7 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from apps.accounts.models import AuditEvent, StudentProfile
-from apps.accounts.services import ALPHABET, create_student
+from apps.accounts.services import ALPHABET, create_student, ensure_student_access_code
 from apps.content.models import ImportBatch
 
 from .models import EnglishClass, EnglishMembership, School, SchoolClass, SchoolMembership
@@ -370,13 +370,16 @@ def commit_student_import(owner, batch_id, expected_digest, english_class_id=Non
 
     now = timezone.now()
     created, joined = 0, 0
+    imported_students = []
     for row in batch.payload_json:
         profile = StudentProfile.objects.select_related("user").filter(student_ref=row["student_ref"]).first()
+        is_new = False
         if profile:
             student = profile.user
         else:
             student = create_student(row["display_name"], row["student_ref"], actor=owner)
             created += 1
+            is_new = True
             if row.get("school_class_id"):
                 sc = SchoolClass.objects.get(pk=row["school_class_id"])
                 SchoolMembership.objects.create(student=student, school_class=sc, start_at=now)
@@ -384,9 +387,24 @@ def commit_student_import(owner, batch_id, expected_digest, english_class_id=Non
             if not EnglishMembership.objects.filter(student=student, english_class=english_class, end_at__isnull=True).exists():
                 EnglishMembership.objects.create(student=student, english_class=english_class, start_at=now)
                 joined += 1
+        code = ensure_student_access_code(student, actor=owner)
+        imported_students.append({
+            "id": str(student.id),
+            "student_ref": row["student_ref"],
+            "display_name": student.display_name,
+            "access_code": code,
+            "is_new": is_new,
+        })
 
     batch.status = ImportBatch.Status.COMMITTED
     batch.committed_target_id = english_class.id if english_class else None
     batch.save(update_fields=["status", "committed_target_id", "updated_at"])
     AuditEvent.objects.create(actor=owner, action="students.import.commit", target_type="import_batch", target_id=batch.id, metadata={"created": created, "joined": joined})
-    return {"committed": True, "target_id": str(batch.committed_target_id) if batch.committed_target_id else None, "created": created, "joined": joined}
+    return {
+        "committed": True,
+        "target_id": str(batch.committed_target_id) if batch.committed_target_id else None,
+        "created": created,
+        "joined": joined,
+        "student_ids": [item["id"] for item in imported_students],
+        "students": imported_students,
+    }

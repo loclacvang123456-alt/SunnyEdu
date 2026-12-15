@@ -143,14 +143,15 @@
       <h2 id="modal-create-stu-title">Thêm học sinh mới</h2>
       <button type="button" class="modal-close" data-modal-close aria-label="Đóng">✕</button>
     </div>
-    <form method="post">
+    <form method="post" id="form-create-student">
       {% csrf_token %}
       <input type="hidden" name="action" value="create_student">
-      <div class="modal-body">
+      <div class="modal-body" id="create-student-form-fields">
+        <div id="create-student-error" class="banner-warn" hidden style="margin-bottom:12px"></div>
         <div class="field-group">
           <label for="new-name">Tên học sinh <span style="color:var(--danger, #dc2626)">*</span></label>
           <input id="new-name" name="display_name" required maxlength="120" placeholder="Ví dụ: Nguyễn Văn An" autofocus>
-          <p class="hint" style="margin:4px 0 0">Mã học sinh sẽ được hệ thống tự động sinh.</p>
+          <p class="hint" style="margin:4px 0 0">Mã học sinh và mã đăng nhập sẽ được hệ thống tự động sinh.</p>
         </div>
 
         <div class="field-group">
@@ -195,11 +196,49 @@
           <textarea id="new-note" name="owner_note" rows="2" placeholder="Ghi chú thêm về học sinh..."></textarea>
         </div>
       </div>
-      <div class="modal-footer">
+      <div class="modal-footer" id="create-student-form-footer">
         <button type="button" class="button secondary" data-modal-close>Hủy</button>
-        <button type="submit" class="button primary">Tạo hồ sơ học sinh</button>
+        <button type="submit" class="button primary" id="btn-submit-create-student">Tạo hồ sơ học sinh</button>
       </div>
     </form>
+
+    <div id="create-student-code-result" hidden>
+      <div class="modal-body">
+        <div class="notice" style="margin-bottom:14px;">Đã tạo học sinh và tự động cấp mã đăng nhập thành công!</div>
+        <div class="field-group">
+          <label>Họ và tên</label>
+          <input id="created-stu-name" type="text" readonly>
+        </div>
+        <div class="field-group">
+          <label>Mã học sinh</label>
+          <input id="created-stu-ref" type="text" readonly style="font-family:monospace;font-weight:700;">
+        </div>
+        <div class="field-group">
+          <label>Mã đăng nhập</label>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <input id="created-stu-code" type="text" readonly style="font-family:monospace;font-size:16px;font-weight:700;letter-spacing:0.06em;flex:1;">
+            <button type="button" class="button secondary" data-copy-target="created-stu-code" style="min-height:44px;padding:8px 14px;white-space:nowrap;">Sao chép</button>
+          </div>
+        </div>
+        <div class="field-group" style="margin-bottom:0">
+          <label>Liên kết đăng nhập nhanh</label>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <input id="created-stu-url" type="text" readonly style="font-size:13px;flex:1;">
+            <button type="button" class="button secondary" data-copy-target="created-stu-url" style="min-height:44px;padding:8px 14px;white-space:nowrap;">Sao chép</button>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer" style="flex-wrap:wrap;gap:8px;">
+        <form method="post" action="{% url 'owner_student_codes_export' %}" style="margin:0;">
+          {% csrf_token %}
+          <input type="hidden" name="scope" value="individual">
+          <input type="hidden" name="student_ids" id="created-stu-export-id" value="">
+          <button type="submit" class="button secondary">Tải Excel mã</button>
+        </form>
+        <button type="button" class="button secondary" id="btn-create-another-student">Thêm học sinh khác</button>
+        <button type="button" class="button primary" data-modal-close>Đóng</button>
+      </div>
+    </div>
   </div>
 </div>
 
@@ -449,8 +488,14 @@
   <form id="import-preview-form" data-kind="STUDENTS" class="card-stack">
     {% csrf_token %}
     <div class="field-group">
-      <label for="stu-import-file">Tệp CSV / XLSX</label>
-      <input id="stu-import-file" type="file" name="file" accept=".csv,.xlsx" required>
+      <label for="stu-import-file">Tệp Excel (.xlsx) / CSV</label>
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+        <input id="stu-import-file" type="file" name="file" accept=".csv,.xlsx" required style="flex:1;min-width:220px;">
+        <a class="button secondary" href="{% url 'owner_student_template' %}?format=xlsx" download="mau_nhap_hoc_sinh.xlsx" style="min-height:48px;padding:10px 16px;white-space:nowrap;gap:8px;">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <span>Tải form mẫu Excel (.xlsx)</span>
+        </a>
+      </div>
     </div>
     <div class="field-group">
       <label for="stu-import-class">Thêm vào lớp tiếng Anh (tùy chọn)</label>
@@ -459,10 +504,15 @@
         {% for ec in english_classes %}<option value="{{ ec.id }}">{{ ec.name }} ({{ ec.code }})</option>{% endfor %}
       </select>
     </div>
-    <div>
-      <button type="submit" class="button primary st-action-btn" title="Xem trước tệp" aria-label="Xem trước tệp">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+      <button type="submit" class="button primary" style="gap:8px;">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+        <span>Tải lên &amp; Xem trước</span>
       </button>
+      <a class="button secondary" href="{% url 'owner_student_template' %}?format=xlsx" download="mau_nhap_hoc_sinh.xlsx" style="gap:8px;">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        <span>Tải mẫu Excel (.xlsx)</span>
+      </a>
     </div>
   </form>
   <div id="import-result" hidden>
@@ -476,12 +526,141 @@
     </div>
   </div>
 </section>
+
+<div id="modal-import-codes-result" class="modal-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="modal-import-codes-title">
+  <div class="modal-panel modal-lg">
+    <div class="modal-header">
+      <h2 id="modal-import-codes-title">Danh sách mã học sinh vừa nhập</h2>
+      <button type="button" class="modal-close" data-modal-close aria-label="Đóng">✕</button>
+    </div>
+    <div class="modal-body">
+      <div id="import-codes-prompt" class="notice" style="margin-bottom:14px;"></div>
+      <div class="table-wrap" style="max-height:360px;overflow-y:auto;">
+        <table class="data-table" id="import-codes-modal-table">
+          <thead>
+            <tr><th>#</th><th>Mã HS</th><th>Họ và tên</th><th>Mã đăng nhập</th></tr>
+          </thead>
+          <tbody id="import-codes-modal-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="button secondary" data-modal-close>Không, để sau</button>
+      <form method="post" action="{% url 'owner_student_codes_export' %}" id="form-download-imported-codes" style="margin:0;">
+        {% csrf_token %}
+        <input type="hidden" name="scope" value="individual">
+        <div id="imported-student-ids-wrap"></div>
+        <button type="submit" class="button primary">Có, tải file Excel (.xlsx)</button>
+      </form>
+    </div>
+  </div>
+</div>
 {% endif %}
 {% endblock %}
 
 {% block extra_scripts %}
 <script>
   document.addEventListener('DOMContentLoaded', function () {
+    // Manual student creation via AJAX -> replace form inputs with access code fields inside same modal
+    const createStuForm = document.getElementById('form-create-student');
+    const createStuFields = document.getElementById('create-student-form-fields');
+    const createStuFooter = document.getElementById('create-student-form-footer');
+    const createStuResult = document.getElementById('create-student-code-result');
+    const createStuTitle = document.getElementById('modal-create-stu-title');
+    const createStuErr = document.getElementById('create-student-error');
+    const createStuSubmitBtn = document.getElementById('btn-submit-create-student');
+
+    function resetCreateStudentModal() {
+      if (!createStuForm) return;
+      createStuForm.reset();
+      if (createStuFields) createStuFields.hidden = false;
+      if (createStuFooter) createStuFooter.hidden = false;
+      if (createStuResult) createStuResult.hidden = true;
+      if (createStuTitle) createStuTitle.textContent = 'Thêm học sinh mới';
+      if (createStuErr) {
+        createStuErr.hidden = true;
+        createStuErr.textContent = '';
+      }
+      if (manualWrap) manualWrap.hidden = true;
+      if (manualInput) manualInput.required = false;
+    }
+
+    document.addEventListener('click', function (e) {
+      if (e.target.closest('[data-modal-open="modal-create-student"]')) {
+        resetCreateStudentModal();
+      }
+      const copyBtn = e.target.closest('[data-copy-target]');
+      if (copyBtn) {
+        const targetInp = document.getElementById(copyBtn.dataset.copyTarget);
+        if (targetInp && targetInp.value) {
+          navigator.clipboard?.writeText(targetInp.value).catch(() => {});
+          const orig = copyBtn.textContent;
+          copyBtn.textContent = 'Đã chép ✓';
+          setTimeout(() => { copyBtn.textContent = orig; }, 1600);
+        }
+      }
+    });
+
+    document.getElementById('btn-create-another-student')?.addEventListener('click', function () {
+      resetCreateStudentModal();
+      document.getElementById('new-name')?.focus();
+    });
+
+    if (createStuForm) {
+      createStuForm.addEventListener('submit', async function (e) {
+        e.preventDefault();
+        if (createStuErr) {
+          createStuErr.hidden = true;
+          createStuErr.textContent = '';
+        }
+        if (createStuSubmitBtn) createStuSubmitBtn.disabled = true;
+        try {
+          const fd = new FormData(createStuForm);
+          const res = await fetch(window.location.href, {
+            method: 'POST',
+            body: fd,
+            headers: { 'X-Requested-With': 'XMLHttpRequest' },
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || data.status !== 'ok') {
+            if (createStuErr) {
+              createStuErr.textContent = data.message || 'Không thể tạo học sinh. Vui lòng thử lại.';
+              createStuErr.hidden = false;
+            }
+            return;
+          }
+          const st = data.student || {};
+          const nameOut = document.getElementById('created-stu-name');
+          const refOut = document.getElementById('created-stu-ref');
+          const codeOut = document.getElementById('created-stu-code');
+          const urlOut = document.getElementById('created-stu-url');
+          const exportIdOut = document.getElementById('created-stu-export-id');
+          if (nameOut) nameOut.value = st.display_name || '';
+          if (refOut) refOut.value = st.student_ref || '';
+          if (codeOut) codeOut.value = st.access_code || '';
+          if (urlOut) urlOut.value = st.login_url || '';
+          if (exportIdOut) exportIdOut.value = st.id || '';
+
+          if (createStuFields) createStuFields.hidden = true;
+          if (createStuFooter) createStuFooter.hidden = true;
+          if (createStuResult) createStuResult.hidden = false;
+          if (createStuTitle) createStuTitle.textContent = 'Mã đăng nhập học sinh';
+
+          const searchForm = document.querySelector('form[data-ajax-search="#students-results"]');
+          if (searchForm && typeof window.ownerAjaxSearchLoad === 'function') {
+            window.ownerAjaxSearchLoad(searchForm, window.location.href, { pushHistory: false, replaceHistory: false });
+          }
+        } catch {
+          if (createStuErr) {
+            createStuErr.textContent = 'Lỗi kết nối. Vui lòng thử lại.';
+            createStuErr.hidden = false;
+          }
+        } finally {
+          if (createStuSubmitBtn) createStuSubmitBtn.disabled = false;
+        }
+      });
+    }
+
     const schoolSelect = document.getElementById('new-school');
     const manualWrap = document.getElementById('new-school-manual-wrap');
     const manualInput = document.getElementById('new-school-name');

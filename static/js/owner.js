@@ -338,8 +338,49 @@ function initImportApp() {
     if (kind === "QUESTIONS") {
       window.location.assign(`/teacher/exams/${payload.data.exam_id}/versions/${payload.data.version_id}/`);
     } else {
+      const students = payload.data.students || [];
       summaryEl.className = "notice";
-      summaryEl.textContent = `Đã nhập ${payload.data.committed} dòng: tạo ${payload.data.created} học sinh, thêm ${payload.data.joined} học sinh vào lớp.`;
+      summaryEl.textContent = `Đã nhập thành công: tạo ${payload.data.created} học sinh mới, thêm ${payload.data.joined} học sinh vào lớp, và tự động cấp mã đăng nhập.`;
+
+      if (students.length) {
+        tableEl.replaceChildren();
+        const thead = el("thead", {}, [el("tr", {}, [
+          el("th", { text: "#" }),
+          el("th", { text: "Mã HS" }),
+          el("th", { text: "Họ và tên" }),
+          el("th", { text: "Mã đăng nhập" }),
+        ])]);
+        const tbody = el("tbody", {}, students.map((s, idx) => el("tr", {}, [
+          el("td", { text: String(idx + 1) }),
+          el("td", { text: s.student_ref || "" }),
+          el("td", { text: s.display_name || "" }),
+          el("td", {}, [el("code", { text: s.access_code || "—" })]),
+        ])));
+        tableEl.append(thead, tbody);
+        if (tableEl.dataset.pageSize) applyTablePagination(tableEl, true);
+
+        const modal = document.getElementById("modal-import-codes-result");
+        const promptEl = document.getElementById("import-codes-prompt");
+        const modalTbody = document.getElementById("import-codes-modal-tbody");
+        const idsWrap = document.getElementById("imported-student-ids-wrap");
+        if (modal && modalTbody && idsWrap) {
+          if (promptEl) {
+            promptEl.textContent = `Đã nhập ${students.length} học sinh và tự động tạo mã đăng nhập. Bạn có muốn tải file Excel danh sách mã học sinh này về máy không?`;
+          }
+          modalTbody.replaceChildren(...students.map((s, idx) => el("tr", {}, [
+            el("td", { text: String(idx + 1) }),
+            el("td", { text: s.student_ref || "" }),
+            el("td", { text: s.display_name || "" }),
+            el("td", {}, [el("code", { text: s.access_code || "—" })]),
+          ])));
+          idsWrap.replaceChildren(...students.map((s) => el("input", {
+            type: "hidden",
+            name: "student_ids",
+            value: s.id,
+          })));
+          modal.hidden = false;
+        }
+      }
     }
   });
 }

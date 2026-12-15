@@ -65,6 +65,16 @@ def _ascii_slug(text):
     return slugify(cleaned, allow_unicode=False) or "hoc-sinh"
 
 
+def ensure_student_access_code(student, actor=None):
+    """Đảm bảo học sinh đang hoạt động luôn có 1 mã đăng nhập hiệu lực và trả về mã đó."""
+    if student.role != User.Role.STUDENT or student.status != User.Status.ACTIVE:
+        return ""
+    active = student.access_codes.filter(revoked_at__isnull=True).first()
+    if active and active.code_display:
+        return active.code_display
+    return rotate_code(student, actor=actor)
+
+
 def bulk_issue_codes(students, regenerate_existing=False, actor=None):
     """Cấp mã đăng nhập hàng loạt cho danh sách học sinh đang hoạt động."""
     students = [s for s in students if s.status == User.Status.ACTIVE]
@@ -241,6 +251,7 @@ def create_student(display_name, student_ref=None, owner_note="", actor=None, pa
     except IntegrityError as exc:
         raise ValidationError("Mã học sinh (student_ref) đã tồn tại.") from exc
     AuditEvent.objects.create(actor=actor, action="student.create", target_type="user", target_id=user.pk)
+    user.initial_access_code = ensure_student_access_code(user, actor=actor)
     return user
 
 

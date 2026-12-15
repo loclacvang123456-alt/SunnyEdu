@@ -18,6 +18,7 @@ from apps.accounts.services import (
     bulk_issue_codes,
     create_privacy_request,
     create_student,
+    ensure_student_access_code,
     execute_privacy_request,
     generate_qr_svg,
     revoke_sessions,
@@ -169,6 +170,21 @@ def students(request):
                     ec = EnglishClass.objects.filter(pk=english_class_id, archived_at__isnull=True).first()
                     if ec:
                         add_english_member(s, ec, timezone.now(), actor=request.user)
+
+                access_code = ensure_student_access_code(s, actor=request.user)
+                if request.headers.get("x-requested-with") == "XMLHttpRequest" or request.POST.get("format") == "json":
+                    base_url = request.build_absolute_uri("/").rstrip("/")
+                    return JsonResponse({
+                        "status": "ok",
+                        "student": {
+                            "id": str(s.id),
+                            "display_name": s.display_name,
+                            "student_ref": s.student_profile.student_ref,
+                            "access_code": access_code,
+                            "login_url": f"{base_url}/login/#code={access_code}" if access_code else "",
+                            "detail_url": reverse("owner_student_detail", kwargs={"student_id": s.id}),
+                        },
+                    })
 
                 messages.success(request, f"Đã tạo hồ sơ học sinh {s.display_name} (Mã: {s.student_profile.student_ref}).")
                 return redirect("owner_student_detail", student_id=s.id)
